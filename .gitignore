@@ -1,0 +1,13 @@
+# made on your own computer: contains your file paths and data from your books
+extension/timings/
+extension/folders.json
+tools/cache/
+
+venv/
+.venv/
+__pycache__/
+*.epub
+*.m4b
+*.m4a
+*.mp3
+*.jsonl

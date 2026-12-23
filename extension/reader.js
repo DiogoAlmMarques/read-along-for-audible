@@ -1,0 +1,569 @@
+import { Epub } from './epub.js';
+import { findBooks, readFile, fileUrl, cleanFolders } from './library.js';
+
+const $ = id => document.getElementById(id);
+const rt = globalThis.chrome?.runtime;
+const GAP = 60;
+
+// ---------- saved settings ----------
+const opts = Object.assign({ size: 21, warmth: 45, two: false, dark: false, rate: 1, offset: 0, source: 'audible' },
+  JSON.parse(localStorage.getItem('opts') || '{}'));
+const saveOpts = () => {
+  localStorage.setItem('opts', JSON.stringify(opts));
+  if (book) localStorage.setItem('offset:' + book.key, opts.offset);
+};
+
+const db = new Promise((ok, no) => {
+  const r = indexedDB.open('readalong', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv');
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
+const idb = async (mode, fn) => {
+  const store = (await db).transaction('kv', mode).objectStore('kv');
+  return new Promise((ok, no) => {
+    const r = fn(store);
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+};
+
+// ---------- state ----------
+let book = null, timings = null, sents = [], synced = []; // synced: books that have timings
+let doc = -1, page = 0, pages = 1, perView = 1, step = 0, renderId = 0, busy = false;
+let urls = [], following = true, current = -1, liningUp = false;
+let pos = { time: 0, duration: 0, playing: false, rate: 1, at: 0 }; // Audible's own clock
+let guard = null; // after a seek, ignores late messages from the old place
+
+const host = $('book').attachShadow({ mode: 'open' });
+const baseCss = new CSSStyleSheet(), bookCss = new CSSStyleSheet();
+host.adoptedStyleSheets = [bookCss, baseCss];
+baseCss.replaceSync(`
+  #c { column-fill: auto; font-family: Bookerly, Literata, Georgia, "Palatino Linotype", serif; line-height: 1.55;
+       text-align: justify; hyphens: auto; orphans: 2; widows: 2; overflow-wrap: break-word; }
+  p { margin-top: 0; margin-bottom: 0; }
+  p + p { text-indent: 1.4em; }
+  h1, h2, h3, h4 { font-weight: 400; line-height: 1.25; text-align: center; break-after: avoid; hyphens: none; }
+  img { display: block; max-width: 100%; max-height: var(--h); margin: 0 auto; object-fit: contain; break-inside: avoid; }
+  pre { white-space: pre-wrap; }
+  table { max-width: 100%; }
+  #c, #c * { color: inherit !important; }
+  [data-s] { cursor: pointer; }
+  [data-s].on { background: var(--mark); padding-block: 2px; }
+`);
+const content = document.createElement('div');
+content.id = 'c';
+host.append(content);
+
+function notice(text) {
+  $('notice').textContent = text || '';
+  $('notice').hidden = !text;
+}
+
+// ---------- timings ----------
+function search(arr, key, v) { // last item whose key <= v, or -1
+  let lo = 0, hi = arr.length - 1, r = -1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (arr[m][key] <= v) { r = m; lo = m + 1; } else hi = m - 1;
+  }
+  return r;
+}
+function sentenceOf(w) {
+  const i = search(sents, 'w0', w);
+  return i >= 0 && w < sents[i].w1 ? i : -1;
+}
+async function getJson(p) {
+  try {
+    const r = await fetch(rt?.getURL ? rt.getURL(p) : p);
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+
+// ---------- opening a book ----------
+async function openBook(file, remember) {
+  notice('');
+  $('status').textContent = 'Opening…';
+  try {
+    const b = await Epub.open(file);
+    b.key = b.wordCount + ' ' + b.title;
+    timings = await getJson(`timings/${b.wordCount}.json`);
+    book = b;
+    opts.offset = +localStorage.getItem('offset:' + b.key) || 0;
+    $('offset').value = opts.offset;
+    if (remember) {
+      await idb('readwrite', s => s.put(file, 'epub'));
+    }
+  } catch (e) {
+    $('status').textContent = '';
+    notice(e.message || 'This ebook could not be opened.');
+    return;
+  }
+  document.body.classList.remove('empty');
+  $('library').hidden = true;
+  $('status').textContent = '';
+  $('title').textContent = document.title = book.title;
+  content.lang = book.lang;
+  sents = [];
+  if (timings) sents = timings.sentences;
+  else notice('You can read this book, but it does not follow the audio yet: its timings have not been made.');
+  current = -1;
+  $('mark').style.display = 'none';
+  setFollowing(true);
+  audio.pause();
+  audio.removeAttribute('src');
+  autoAudio();
+  doc = -1;
+  const place = JSON.parse(localStorage.getItem('place:' + book.key) || 'null');
+  await show(place && place.doc < book.docs.length ? place.doc : 0, n => Math.floor((place?.frac || 0) * n + 0.001));
+  tick();
+}
+
+// ---------- pages ----------
+function layout() {
+  const stage = $('stage');
+  const H = Math.floor(stage.clientHeight * 0.88);
+  const ideal = Math.round(opts.size * 31); // about 65 characters
+  const pad = Math.min(64, Math.round(stage.clientWidth * 0.05));
+  perView = opts.two && stage.clientWidth >= 2 * opts.size * 24 + GAP + 2 * pad ? 2 : 1;
+  const W = Math.floor(Math.min(ideal, (stage.clientWidth - 2 * pad - 24 - (perView - 1) * GAP) / perView));
+  const total = W * perView + GAP * (perView - 1);
+  step = total + GAP;
+  $('page').style.padding = `0 ${pad}px`;
+  $('view').style.width = total + 'px';
+  $('view').style.height = H + 'px';
+  Object.assign(content.style, { width: total + 'px', height: H + 'px', columnWidth: W + 'px', columnGap: GAP + 'px', fontSize: opts.size + 'px' });
+  content.style.setProperty('--h', H + 'px');
+  pages = Math.max(1, Math.ceil((content.scrollWidth + GAP - 2) / step));
+}
+
+function setPage(p) {
+  page = Math.max(0, Math.min(pages - 1, p));
+  content.style.transform = `translateX(${-page * step}px)`;
+  if (!book) return;
+  const d = book.docs[doc];
+  const f = (d.w0 + (d.w1 - d.w0) * (page / pages)) / (book.wordCount || 1);
+  $('fill').style.width = f * 100 + '%';
+  $('where').textContent = `${Math.round(f * 100)}%  ·  page ${page + 1} of ${pages}`;
+  localStorage.setItem('place:' + book.key, JSON.stringify({ doc, frac: page / pages }));
+}
+
+// Renders one spine document. pick(pageCount) chooses the page.
+async function show(i, pick) {
+  const id = ++renderId;
+  busy = true;
+  try {
+    if (i !== doc) {
+      const r = await book.render(i, sentenceOf);
+      if (id !== renderId) { r.urls.forEach(u => URL.revokeObjectURL(u)); return; }
+      urls.forEach(u => URL.revokeObjectURL(u));
+      urls = r.urls;
+      bookCss.replaceSync(r.css);
+      content.replaceChildren(r.root);
+      doc = i;
+      paint();
+      const imgs = [...content.querySelectorAll('img')];
+      await Promise.race([Promise.all(imgs.map(m => m.decode().catch(() => {}))), new Promise(k => setTimeout(k, 1500))]);
+      if (id !== renderId) return;
+    }
+    layout();
+    setPage(pick(pages));
+  } catch (e) {
+    console.error(e);
+    notice('This chapter could not be shown.');
+  } finally {
+    if (id === renderId) busy = false;
+  }
+}
+
+const spans = s => content.querySelectorAll(`[data-s="${s}"]`);
+function paint() {
+  content.querySelectorAll('.on').forEach(e => e.classList.remove('on'));
+  if (current >= 0) spans(current).forEach(e => e.classList.add('on'));
+}
+
+// Page holding the spoken part of a sentence; frac is how far through it the voice is.
+function pageOf(s, frac) {
+  const left = content.getBoundingClientRect().left;
+  const rects = [...spans(s)].flatMap(e => [...e.getClientRects()]);
+  if (!rects.length) return -1;
+  let goal = rects.reduce((a, r) => a + r.width, 0) * frac;
+  for (const r of rects) {
+    goal -= r.width;
+    if (goal < 0) return Math.floor((r.left - left + 1) / step);
+  }
+  return Math.floor((rects.at(-1).left - left + 1) / step);
+}
+
+function setFollowing(on) {
+  following = on;
+  $('back').hidden = on || current < 0;
+}
+async function turn(dir) {
+  if (!book || busy) return;
+  setFollowing(false);
+  const p = page + dir;
+  if (p >= 0 && p < pages) setPage(p);
+  else if (dir > 0 && doc < book.docs.length - 1) await show(doc + 1, () => 0);
+  else if (dir < 0 && doc > 0) await show(doc - 1, n => n - 1);
+}
+
+// ---------- audio ----------
+const audio = $('audio');
+const local = () => opts.source === 'local';
+const live = () => pos.at > 0 && Date.now() - pos.at < 15000;
+function audibleTime() {
+  if (!pos.at) return null;
+  const run = pos.playing ? Math.min(15, Math.max(0, (Date.now() - pos.at) / 1000)) * (pos.rate || 1) : 0;
+  return pos.time + run;
+}
+function bookTime() {
+  if (local()) return audio.src ? audio.currentTime : null;
+  const t = audibleTime();
+  return t === null ? null : t + opts.offset;
+}
+const playing = () => local() ? !audio.paused : pos.playing && live();
+
+function send(m) {
+  try {
+    Promise.resolve(rt?.sendMessage(m)).then(r => {
+      if (r && r.ok === false) { guard = null; notice(r.message); }
+    }).catch(() => {});
+  } catch { /* no listener */ }
+}
+const SPEEDS = [0.75, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.75, 2, 2.25, 2.5, 3];
+let rateAsked = 0;
+function showSpeed() { // follows the real speed, also when it is changed in Audible
+  const el = $('speed');
+  if (document.activeElement === el || Date.now() - rateAsked < 1500) return;
+  const r = Math.round((local() ? opts.rate : pos.rate || 1) * 100) / 100;
+  if (+el.value === r) return;
+  el.replaceChildren(...[...new Set([...SPEEDS, r])].sort((a, b) => a - b).map(v => new Option(v + 'x', v, false, v === r)));
+}
+function setSpeed(rate) {
+  rateAsked = Date.now();
+  if (local()) { opts.rate = rate; audio.defaultPlaybackRate = audio.playbackRate = rate; saveOpts(); }
+  else send({ type: 'cmd', action: 'rate', rate });
+}
+function toggle() {
+  if (!local()) { send({ type: 'cmd', action: 'toggle' }); return; }
+  if (!audio.src) $('audioFile').click();
+  else if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+}
+function seekTo(t) {
+  if (local()) { if (audio.src) audio.currentTime = t; return; }
+  const time = Math.max(0, t - opts.offset);
+  if (pos.at) pos = { ...pos, time, at: Date.now() };
+  guard = { time, until: Date.now() + 2500 };
+  send({ type: 'cmd', action: 'seek', time });
+}
+// Audible may only know its place inside a chapter: find that chapter by its length, then by its name.
+let unplaced = 0;
+const chapterKey = s => {
+  const n = /(\d+)\D*$/.exec(s || '');
+  if (n) return n[1];
+  const w = /opening|end credits|epilogue|prologue/i.exec(s || '');
+  return w ? w[0].toLowerCase() : null;
+};
+function fromChapter(m) {
+  const all = timings?.chapters || [];
+  const key = chapterKey(m.chapterTitle);
+  const named = key ? all.filter(c => chapterKey(c.title) === key) : [];
+  const fits = m.chapterDuration ? all.filter(c => Math.abs(c.t1 - c.t0 - m.chapterDuration) < 1.5) : [];
+  const both = fits.filter(c => named.includes(c));
+  const c = both.length === 1 ? both[0] : fits.length === 1 ? fits[0] : !m.chapterDuration && named.length === 1 ? named[0] : null;
+  return c && m.chapterTime <= c.t1 - c.t0 + 2 ? c.t0 + m.chapterTime : null;
+}
+rt?.onMessage?.addListener(m => {
+  if (m?.type !== 'pos' || m.source !== 'audible') return;
+  if (!Number.isFinite(m.time) && Number.isFinite(m.chapterTime)) {
+    const time = fromChapter(m);
+    if (time === null) { unplaced = Date.now(); return; }
+    m = { ...m, time };
+  }
+  if (!Number.isFinite(m.time)) return;
+  unplaced = 0;
+  if (guard) {
+    if (Date.now() < guard.until && Math.abs(m.time - guard.time) > 4) return;
+    guard = null;
+  }
+  pos = { time: m.time, duration: m.duration, playing: !!m.playing, rate: m.rate || 1, at: m.at || Date.now() };
+  tick();
+});
+
+// Plays the matching audiobook from disk without asking for it.
+function autoAudio() {
+  const a = book && synced.find(s => s.wordCount === book.wordCount)?.audio;
+  if (local() && a && !audio.src) startAudio(a.split('/').pop(), fileUrl(a));
+}
+function openAudio(file) {
+  const type = /\.m4[ab]$/i.test(file.name) ? 'audio/mp4' : file.type;
+  startAudio(file.name, URL.createObjectURL(new Blob([file], { type })));
+}
+function startAudio(name, src) {
+  if (audio.src) URL.revokeObjectURL(audio.src);
+  audio.dataset.name = name;
+  audio.src = src;
+  audio.defaultPlaybackRate = audio.playbackRate = opts.rate;
+  audio.addEventListener('loadedmetadata', () => {
+    audio.currentTime = +localStorage.getItem('at:' + name) || 0;
+    if (timings && Math.abs(audio.duration - timings.duration) > 5) {
+      notice('This audio file has a different length from the one used for the timings, so the text may drift.');
+    }
+  }, { once: true });
+}
+audio.addEventListener('error', () => { if (audio.src) notice('Brave could not play this audio file.'); });
+const saveAt = () => { if (audio.currentTime > 0) localStorage.setItem('at:' + audio.dataset.name, audio.currentTime); };
+let lastSave = 0;
+audio.addEventListener('timeupdate', () => {
+  if (Date.now() - lastSave > 2000) { lastSave = Date.now(); saveAt(); }
+});
+audio.addEventListener('pause', saveAt);
+audio.addEventListener('seeked', saveAt);
+
+// ---------- following ----------
+async function tick() {
+  $('play').textContent = playing() ? 'Pause' : 'Play';
+  showSpeed();
+  if (book) {
+    $('status').textContent = local() ? (audio.src ? '' : 'Choose the audio file to start')
+      : Date.now() - unplaced < 5000 ? 'Audible is not showing which chapter this is' : !pos.at ? 'Waiting for Audible' : pos.playing && !live() ? 'Lost contact with Audible' : '';
+  }
+  const t = bookTime();
+  if (!sents.length || t === null) return;
+  const s = search(sents, 't0', t);
+  if (s !== current) {
+    current = s;
+    paint();
+    setFollowing(following);
+    $('mark').style.display = s < 0 ? 'none' : 'block';
+    if (s >= 0) $('mark').style.left = sents[s].w0 / book.wordCount * 100 + '%';
+  }
+  if (!following || busy || s < 0) return;
+  const { w0, t0, t1 } = sents[s];
+  const frac = Math.max(0, Math.min(0.999, (t - t0) / Math.max(0.1, t1 - t0)));
+  const d = book.docOfWord(w0);
+  if (d !== doc) await show(d, () => Math.max(0, pageOf(s, frac)));
+  else {
+    const p = pageOf(s, frac);
+    if (p >= 0 && p !== page) setPage(p);
+  }
+}
+setInterval(tick, 150);
+
+// ---------- controls ----------
+content.addEventListener('click', e => {
+  const el = e.target.closest?.('[data-s]');
+  if (!el || String(getSelection())) return;
+  const s = +el.dataset.s;
+  if (liningUp) {
+    liningUp = false;
+    notice('');
+    const t = audibleTime();
+    if (t !== null) {
+      opts.offset = Math.round((sents[s].t0 - t) * 10) / 10;
+      $('offset').value = opts.offset;
+      saveOpts();
+    }
+  } else seekTo(sents[s].t0 + 0.01);
+  setFollowing(true);
+  tick();
+});
+$('stage').addEventListener('click', e => {
+  if (e.target.closest('#view')) return;
+  turn(e.clientX < innerWidth / 2 ? -1 : 1);
+});
+// Mouse wheel or touchpad: one page per notch or swipe.
+let wheelSum = 0, wheelAt = 0, turnedAt = 0;
+addEventListener('wheel', e => {
+  if (e.ctrlKey || !book || !$('library').hidden || e.target.closest?.('#settings, select')) return;
+  e.preventDefault();
+  const now = Date.now(), d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode ? 40 : 1);
+  if (now - wheelAt > 250 || d * wheelSum < 0) wheelSum = 0;
+  wheelAt = now;
+  if (now - turnedAt < 220) return;
+  wheelSum += d;
+  if (Math.abs(wheelSum) < 50) return;
+  turn(wheelSum > 0 ? 1 : -1);
+  wheelSum = 0;
+  turnedAt = now;
+}, { passive: false });
+$('back').onclick = () => { setFollowing(true); tick(); };
+$('play').onclick = toggle;
+$('speed').onchange = () => { setSpeed(+$('speed').value); $('speed').blur(); };
+$('notice').onclick = () => notice('');
+$('track').onclick = e => {
+  if (!book || busy) return;
+  const r = $('track').getBoundingClientRect();
+  const w = Math.min(book.wordCount - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * book.wordCount)));
+  const i = book.docOfWord(w), d = book.docs[i];
+  setFollowing(false);
+  show(i, n => Math.floor((w - d.w0) / Math.max(1, d.w1 - d.w0) * n));
+};
+addEventListener('keydown', e => {
+  if (!$('library').hidden) { if (e.key === 'Escape' && book) $('library').hidden = true; return; }
+  if (e.key === 'Escape') { $('settings').hidden = true; if (liningUp) { liningUp = false; notice(''); } return; }
+  if (e.target.closest?.('input, select, textarea') || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (['ArrowRight', 'PageDown'].includes(e.key)) turn(1);
+  else if (['ArrowLeft', 'PageUp'].includes(e.key)) turn(-1);
+  else if (e.key.toLowerCase() === 'd') $('dark').click();
+  else if (e.key === ' ' && !e.target.closest?.('button')) toggle();
+  else return;
+  e.preventDefault();
+});
+
+function relayout() {
+  if (!book || doc < 0) return;
+  const f = page / pages;
+  show(doc, n => Math.round(f * n)).then(tick);
+}
+let rs;
+addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(relayout, 120); });
+
+function applyOpts() {
+  document.documentElement.style.setProperty('--warm', opts.warmth + '%');
+  document.documentElement.classList.toggle('dark', opts.dark);
+  $('dark').textContent = opts.dark ? 'Light' : 'Dark';
+  $('dark').setAttribute('aria-pressed', opts.dark);
+  $('pickAudio').hidden = !local();
+}
+for (const k of ['size', 'warmth', 'offset']) {
+  $(k).value = opts[k];
+  $(k).oninput = () => {
+    opts[k] = +$(k).value || 0;
+    saveOpts();
+    applyOpts();
+    if (k === 'size') relayout();
+  };
+}
+$('dark').onclick = () => { opts.dark = !opts.dark; saveOpts(); applyOpts(); };
+$('two').checked = opts.two;
+$('two').onchange = () => { opts.two = $('two').checked; saveOpts(); relayout(); };
+$('source').value = opts.source;
+$('source').onchange = () => {
+  opts.source = $('source').value;
+  if (!local()) audio.pause();
+  autoAudio();
+  saveOpts();
+  applyOpts();
+  setFollowing(true);
+  tick();
+};
+$('openSettings').onclick = () => {
+  $('settings').hidden = !$('settings').hidden;
+  $('openSettings').setAttribute('aria-expanded', !$('settings').hidden);
+};
+$('lineUp').onclick = () => {
+  $('settings').hidden = true;
+  if (local() || !pos.at || !sents.length) { notice('Start the book on Audible first, then line it up.'); return; }
+  liningUp = true;
+  notice('Click the line you are hearing right now.');
+};
+$('pickBook').onclick = $('changeBook').onclick = () => $('bookFile').click();
+$('pickAudio').onclick = () => $('audioFile').click();
+$('bookFile').onchange = e => { const f = e.target.files[0]; if (f) openBook(f, true); $('settings').hidden = true; };
+$('audioFile').onchange = e => { const f = e.target.files[0]; if (f) openAudio(f); };
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
+addEventListener('drop', e => {
+  e.preventDefault();
+  document.body.classList.remove('drop');
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  if (/\.epub$/i.test(f.name)) openBook(f, true);
+  else if (/\.(m4b|m4a|mp3)$/i.test(f.name)) {
+    opts.source = $('source').value = 'local';
+    saveOpts();
+    applyOpts();
+    openAudio(f);
+  } else notice('Drop an .epub file.');
+});
+let idle;
+function awake() {
+  document.body.classList.remove('idle');
+  clearTimeout(idle);
+  idle = setTimeout(() => { if (book && $('settings').hidden) document.body.classList.add('idle'); }, 3500);
+}
+addEventListener('mousemove', awake);
+addEventListener('keydown', awake);
+awake();
+
+// ---------- library ----------
+let shelf = null, folders = [];
+async function loadFolders() {
+  folders = JSON.parse(localStorage.getItem('folders') || 'null') || await getJson('folders.json') || [];
+  $('folders').value = folders.join('\n');
+}
+$('folders').onchange = () => {
+  folders = cleanFolders($('folders').value);
+  $('folders').value = folders.join('\n');
+  localStorage.setItem('folders', JSON.stringify(folders));
+};
+function drawShelf() {
+  const q = $('find').value.trim().toLowerCase();
+  const hits = shelf.filter(b => `${b.title} ${b.author} ${b.series}`.toLowerCase().includes(q));
+  $('libNote').textContent = q ? `${hits.length} of ${shelf.length} books` : `${shelf.length} books found on this computer`;
+  $('shelf').replaceChildren(...hits.map(b => {
+    const el = document.createElement('button');
+    el.className = 'book';
+    const add = (tag, cls, text, to = el) => { const n = document.createElement(tag); n.className = cls; n.textContent = text; to.append(n); return n; };
+    const cover = add('span', 'cover', '');
+    const blank = () => { cover.replaceChildren(); add('b', '', b.title, cover); };
+    if (b.cover) {
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = '';
+      img.onerror = blank;
+      img.src = fileUrl(b.cover);
+      cover.append(img);
+    } else blank();
+    add('span', 'name', b.title);
+    add('span', 'by', b.series ? `${b.author}, ${b.series} ${b.number || ''}` : b.author);
+    if (b.sync) add('span', 'sync', 'Follows the audio');
+    el.onclick = async () => {
+      $('libNote').textContent = `Opening ${b.title}`;
+      try { await openBook(await readFile(b.path, 'blob'), true); } catch (e) { $('libNote').textContent = e.message; return; }
+      if (!$('library').hidden) $('libNote').textContent = $('notice').textContent || 'This ebook could not be opened.';
+    };
+    return el;
+  }));
+}
+async function openLibrary() {
+  $('settings').hidden = true;
+  $('closeLib').hidden = !book;
+  $('library').hidden = false;
+  $('libNote').textContent = 'Looking for your books';
+  if (globalThis.chrome?.extension && !await chrome.extension.isAllowedFileSchemeAccess()) {
+    $('libNote').textContent = 'To find your books, open brave://extensions, click Details on Read Along for Audible, turn on "Allow access to file URLs", then open the reader again.';
+    return;
+  }
+  if (!folders.length) {
+    $('libNote').textContent = 'Tell the reader where your ebooks are: add your book folders here, one per line, then click Folders again.';
+    $('library').hidden = !!book;
+    if (book) notice('Add your book folders in Settings first.');
+    $('settings').hidden = false;
+    $('folders').focus();
+    return;
+  }
+  const found = await findBooks(folders);
+  for (const b of found) b.sync = synced.some(s => s.epub === b.name);
+  shelf = found.sort((a, b) => b.sync - a.sync || !a.author - !b.author || a.author.localeCompare(b.author) || a.series.localeCompare(b.series) ||
+    a.number - b.number || a.title.localeCompare(b.title));
+  drawShelf();
+  $('find').focus();
+}
+$('books').onclick = openLibrary;
+$('libFolders').onclick = () => {
+  if ($('settings').hidden) { $('settings').hidden = false; $('folders').focus(); } else openLibrary();
+};
+$('closeLib').onclick = () => { $('library').hidden = true; };
+$('find').oninput = () => { if (shelf) drawShelf(); };
+$('pickOther').onclick = () => $('bookFile').click();
+
+// ---------- start ----------
+applyOpts();
+synced = await getJson('timings/index.json') || [];
+await loadFolders();
+const saved = await idb('readonly', s => s.get('epub')).catch(() => null);
+if (saved) await openBook(saved, false);
+if (!book) await openLibrary();

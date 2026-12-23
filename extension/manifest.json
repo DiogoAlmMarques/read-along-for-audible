@@ -1,0 +1,72 @@
+{
+  "manifest_version": 3,
+  "name": "Read Along for Audible",
+  "version": "1.2.0",
+  "description": "Paper-look ebook reader that follows the book playing in Audible's web player.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://www.audible.com/*",
+    "https://www.audible.co.uk/*",
+    "https://www.audible.ca/*",
+    "https://www.audible.com.au/*",
+    "https://www.audible.de/*",
+    "https://www.audible.fr/*",
+    "https://www.audible.it/*",
+    "https://www.audible.es/*",
+    "https://www.audible.co.jp/*",
+    "https://www.audible.in/*",
+    "https://www.audible.com.br/*",
+    "file:///*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open the reader",
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "128": "icons/128.png",
+    "48": "icons/48.png"
+  },
+  "content_scripts": [
+    {
+      "run_at": "document_idle",
+      "all_frames": true,
+      "matches": [
+        "https://www.audible.com/webplayer*",
+        "https://www.audible.com/*/webplayer*",
+        "https://www.audible.co.uk/webplayer*",
+        "https://www.audible.co.uk/*/webplayer*",
+        "https://www.audible.ca/webplayer*",
+        "https://www.audible.ca/*/webplayer*",
+        "https://www.audible.com.au/webplayer*",
+        "https://www.audible.com.au/*/webplayer*",
+        "https://www.audible.de/webplayer*",
+        "https://www.audible.de/*/webplayer*",
+        "https://www.audible.fr/webplayer*",
+        "https://www.audible.fr/*/webplayer*",
+        "https://www.audible.it/webplayer*",
+        "https://www.audible.it/*/webplayer*",
+        "https://www.audible.es/webplayer*",
+        "https://www.audible.es/*/webplayer*",
+        "https://www.audible.co.jp/webplayer*",
+        "https://www.audible.co.jp/*/webplayer*",
+        "https://www.audible.in/webplayer*",
+        "https://www.audible.in/*/webplayer*",
+        "https://www.audible.com.br/webplayer*",
+        "https://www.audible.com.br/*/webplayer*"
+      ],
+      "js": [
+        "audible.js"
+      ]
+    }
+  ]
+}

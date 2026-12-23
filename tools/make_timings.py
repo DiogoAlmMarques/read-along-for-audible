@@ -1,0 +1,109 @@
+"""Works out when each sentence of an ebook is spoken in its audiobook.
+
+  python make_timings.py BOOK.epub AUDIOBOOK.m4b
+
+Both files are only read. The result goes into ../extension/timings.
+An interrupted run carries on where it stopped.
+"""
+import argparse, glob, hashlib, json, os, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+for d in glob.glob(os.path.join(sys.prefix, "Lib", "site-packages", "nvidia", "*", "bin")):
+    os.add_dll_directory(d)
+    os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
+import av
+import numpy as np
+import align
+
+SR, PIECE, PAD = 16000, 1800.0, 15.0
+
+
+def load(src, start, end):
+    """Mono 16 kHz samples between two times, and the time of the first one."""
+    with av.open(src) as c:
+        s = c.streams.audio[0]
+        rs = av.AudioResampler(format="s16", layout="mono", rate=SR)
+        c.seek(int(max(0, start - 2) / s.time_base), stream=s)
+        out, first = [], None
+        for f in c.decode(s):
+            if f.time + f.samples / f.sample_rate <= start:
+                continue
+            if f.time >= end:
+                break
+            if first is None:
+                first = f.time
+            out += [r.to_ndarray().reshape(-1) for r in rs.resample(f)]
+        out += [r.to_ndarray().reshape(-1) for r in rs.resample(None)]
+    return np.concatenate(out).astype(np.float32) / 32768.0, first
+
+
+def transcribe(src, total, cache, args):
+    n, model, t0 = int(np.ceil(total / PIECE)), None, time.time()
+    for i in range(n):
+        path = os.path.join(cache, f"{i:03d}.jsonl")
+        if os.path.exists(path):
+            continue
+        if model is None:
+            from faster_whisper import BatchedInferencePipeline, WhisperModel
+            model = BatchedInferencePipeline(WhisperModel(args.model, device=args.device, compute_type="default"))
+        a, b = i * PIECE, min(total, (i + 1) * PIECE)
+        audio, first = load(src, max(0, a - PAD), min(total, b + PAD))
+        segs, _ = model.transcribe(audio, language=args.language, batch_size=args.batch, word_timestamps=True, beam_size=1)
+        rows = [[round(w.start + first, 3), round(w.end + first, 3), w.word.strip()] for s in segs for w in s.words]
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows if a <= (r[0] + r[1]) / 2 < b)
+        os.replace(path + ".tmp", path)
+        print(f"heard {i + 1} of {n} parts, {time.time() - t0:.0f} s", flush=True)
+    words = []
+    for i in range(n):
+        with open(os.path.join(cache, f"{i:03d}.jsonl"), encoding="utf-8") as f:
+            words += [tuple(json.loads(line)) for line in f]
+    return words
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("epub")
+    ap.add_argument("audio")
+    ap.add_argument("--out", default=os.path.join(HERE, "..", "extension", "timings"))
+    ap.add_argument("--model", default="large-v3-turbo")
+    ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
+    ap.add_argument("--batch", type=int, default=16, help="lower this if the graphics card runs out of memory")
+    ap.add_argument("--language", default="en")
+    args = ap.parse_args()
+
+    toks, sents, docs = align.load_book(args.epub)
+    audio = os.path.abspath(args.audio)
+    with av.open(audio) as c:
+        total = c.duration / 1e6
+        chapters = [dict(title=x["metadata"].get("title", ""), t0=round(float(x["start"] * x["time_base"]), 3),
+                         t1=round(float(x["end"] * x["time_base"]), 3)) for x in c.chapters()]
+    key = hashlib.sha1(f"{audio}|{os.path.getsize(audio)}|{args.model}|{args.language}".encode()).hexdigest()[:12]
+    cache = os.path.join(HERE, "cache", key)
+    os.makedirs(cache, exist_ok=True)
+    print(f"{len(toks)} words, {total / 3600:.1f} hours of audio, working files in cache/{key}", flush=True)
+
+    words = transcribe(audio, total, cache, args)
+    if not words:
+        sys.exit("No speech was found in that audio file.")
+    out, st = align.build(toks, sents, words)
+    align.report(toks, sents, docs, out, st, total)
+
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, f"{len(toks)}.json"), "w", encoding="utf-8") as f:
+        json.dump(dict(version=1, wordCount=len(toks), duration=round(total, 2), sentences=out, chapters=chapters),
+                  f, separators=(",", ":"))
+    index = os.path.join(args.out, "index.json")
+    books = []
+    if os.path.exists(index):
+        with open(index, encoding="utf-8") as f:
+            books = [b for b in json.load(f) if b["wordCount"] != len(toks)]
+    books.append(dict(wordCount=len(toks), epub=os.path.basename(args.epub), audio=audio.replace(os.sep, "/")))
+    with open(index, "w", encoding="utf-8") as f:
+        json.dump(books, f, indent=1, ensure_ascii=False)
+    print("\nDone. Open the book again in the reader.")
+
+
+if __name__ == "__main__":
+    main()

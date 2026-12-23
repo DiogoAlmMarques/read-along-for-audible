@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read-along</title>
+<link rel="stylesheet" href="reader.css">
+<script type="module" src="reader.js"></script>
+</head>
+<body class="empty">
+<header id="bar">
+  <span id="title">Read-along</span>
+  <span id="status" role="status"></span>
+  <select id="source" aria-label="Audio source">
+    <option value="audible">Audible</option>
+    <option value="local">Audio file</option>
+  </select>
+  <button id="pickAudio" hidden>Choose audio</button>
+  <button id="books">Books</button>
+  <button id="dark" aria-pressed="false" title="Dark mode (D)">Dark</button>
+  <button id="openSettings" aria-expanded="false" aria-controls="settings">Settings</button>
+</header>
+
+<section id="settings" hidden aria-label="Settings">
+  <label>Text size <input id="size" type="range" min="14" max="36" step="1"></label>
+  <label>Warmth <input id="warmth" type="range" min="0" max="100" step="5"></label>
+  <label class="row"><input id="two" type="checkbox"> Two pages on wide windows</label>
+  <label>Audible offset, in seconds <input id="offset" type="number" step="0.5"></label>
+  <button id="lineUp">Line up: click the line you hear</button>
+  <label>Book folders, one per line <textarea id="folders" rows="3" spellcheck="false" placeholder="D:/Books"></textarea></label>
+  <button id="changeBook">Open another ebook</button>
+</section>
+
+<p id="notice" role="alert" hidden></p>
+
+<main id="stage">
+  <div id="page"><div id="view"><div id="book"></div></div></div>
+</main>
+
+<section id="library" hidden aria-label="Your books">
+  <div id="libTop">
+    <h1>Your books</h1>
+    <input id="find" type="search" placeholder="Search title or author" aria-label="Search title or author">
+    <button id="libFolders">Folders</button>
+    <button id="pickOther">Open a file</button>
+    <button id="closeLib">Close</button>
+  </div>
+  <p id="libNote" role="status"></p>
+  <div id="shelf"></div>
+</section>
+
+<section id="welcome">
+  <h1>Open your ebook</h1>
+  <p>Choose the .epub file, or drop it here. It stays on this computer.</p>
+  <button id="pickBook">Choose .epub</button>
+</section>
+
+<button id="back" hidden>Back to current line</button>
+
+<footer id="foot">
+  <button id="play" aria-label="Play or pause">Play</button>
+  <select id="speed" aria-label="Playback speed" title="Playback speed"></select>
+  <div id="track" title="Jump in the book"><div id="fill"></div><div id="mark"></div></div>
+  <span id="where"></span>
+</footer>
+
+<input id="bookFile" type="file" accept=".epub,application/epub+zip" hidden>
+<input id="audioFile" type="file" accept=".m4b,.m4a,.mp3,audio/*" hidden>
+<audio id="audio" preload="metadata"></audio>
+</body>
+</html>

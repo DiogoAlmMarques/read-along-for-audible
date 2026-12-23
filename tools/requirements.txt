@@ -1,0 +1,4 @@
+faster-whisper
+# NVIDIA graphics card on Windows; leave these out to run on the processor
+nvidia-cublas-cu12; sys_platform == 'win32'
+nvidia-cudnn-cu12; sys_platform == 'win32'
