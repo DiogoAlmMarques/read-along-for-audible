@@ -1,5 +1,7 @@
 # Read Along for Audible
 
+![The audiobook plays in your browser while the reader highlights the sentence you hear](docs/how-it-works.png)
+
 A browser extension that shows your own ebook in a calm, e-reader style page and highlights each sentence as Audible's web player reads it. Pages turn by themselves.
 
 It works in Brave and other Chromium browsers (version 116 or later).
@@ -55,6 +57,10 @@ The extension makes no network requests of its own and collects nothing. On Audi
 The browser's file permission covers your whole computer. The extension only reads the book folders you choose and the audiobooks you made timings for.
 
 This project is not affiliated with Audible or Amazon.
+
+## Author
+
+Made by **Diogo Marques**: [github.com/DiogoAlmMarques](https://github.com/DiogoAlmMarques)
 
 ## License
 
