@@ -20,7 +20,7 @@ You need your own DRM-free `.epub` and audiobook file. No books, audio or timing
 
 ## Install
 
-1. Download this repository (Code, then Download ZIP) and unzip it.
+1. Download the zip from the [latest release](https://github.com/DiogoAlmMarques/read-along-for-audible/releases/latest) and unzip it.
 2. Open `brave://extensions` or `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder.
 4. If you want the reader to find your books, open the extension's **Details** and check that **Allow access to file URLs** is on.
