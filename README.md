@@ -55,3 +55,7 @@ The extension makes no network requests of its own and collects nothing. On Audi
 The browser's file permission covers your whole computer. The extension only reads the book folders you choose and the audiobooks you made timings for.
 
 This project is not affiliated with Audible or Amazon.
+
+## License
+
+[MIT](LICENSE). You can use, change and share it freely.
