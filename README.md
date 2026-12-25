@@ -15,6 +15,8 @@ It works in Brave and other Chromium browsers (version 116 or later).
 - Playback speed control
 - Finds the ebooks in the folders you choose, with covers and search
 - Remembers your page and sync offset for each book
+- **Recap**: a "previously on" up to your page, without spoilers (optional, uses Google Gemini)
+- **Characters**: who's who up to your page; right-click a name in the text to see who it is (optional, uses Google Gemini)
 
 You need your own DRM-free `.epub` and audiobook file. No books, audio or timings are included.
 
@@ -44,6 +46,15 @@ The report at the end shows how much of the text was matched. If it is low, the 
 
 Then open the book in the reader, press play in Audible, and it follows. If the highlight runs early or late, use **Line up** in Settings.
 
+## Recap and Characters
+
+Both are optional and need your own Google Gemini key. [Get a key from Google](https://aistudio.google.com/apikey), then paste it in the reader's Settings.
+
+- **Recap** gets you back into the story. It is saved for each book, and the reader offers one when you come back after a week.
+- **Characters** lists the people you have met so far. Right-click a name in the book to see who it is.
+
+Gemini only gets the text before your place in the book, so neither one can see what comes next. After the first time, an update sends only what you have read since, along with the earlier recap or list. They are written by AI, so a detail can be wrong now and then.
+
 ## Good to know
 
 - **Audible's page can change.** The extension reads the position from the web player, so an update on their side can break it. The local audiobook option doesn't depend on Audible.
@@ -52,7 +63,9 @@ Then open the book in the reader, press play in Audible, and it follows. If the 
 
 ## Privacy
 
-The extension makes no network requests of its own and collects nothing. On Audible's player page it reads the playback position, speed and chapter label, and presses play, pause, jump and speed. It doesn't read your account or save any audio.
+The extension collects nothing. It only goes online when you ask for a recap or a character list. Then the book's title and the text up to your place go to Google Gemini with your own key. With a free key, Google may use that text to improve its products. Your key stays in the extension's storage in your browser and is sent only to Google. If you never use Recap or Characters, nothing is sent.
+
+On Audible's player page it reads the playback position, speed and chapter label, and presses play, pause, jump and speed. It doesn't read your account or save any audio.
 
 The browser's file permission covers your whole computer. The extension only reads the book folders you choose and the audiobooks you made timings for.
 

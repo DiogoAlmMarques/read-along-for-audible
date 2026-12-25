@@ -30,7 +30,7 @@ body {
   color: var(--ink);
   font: 14px/1.4 system-ui, "Segoe UI", sans-serif;
 }
-button, select, input[type=number] {
+button, select, input[type=number], input[type=password] {
   font: inherit; color: var(--ink); background: transparent;
   border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px;
 }
@@ -92,7 +92,7 @@ body.empty #welcome { display: grid; }
 #library { position: fixed; inset: 0; z-index: 6; overflow-y: auto; background: var(--desk); padding: 24px max(24px, 6vw) 40px; }
 #libTop { display: flex; align-items: center; gap: 12px; }
 #libTop h1 { font: 400 28px/1.2 Georgia, serif; margin: 0 auto 0 0; }
-#find { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; width: min(260px, 40vw); }
+#find, #castFind { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; width: min(260px, 40vw); }
 #libNote { color: var(--soft); margin: 12px 0 18px; font-size: 15px; }
 #shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 26px 20px; }
 .book { display: block; align-self: start; border: 0; padding: 0; text-align: left; border-radius: 4px; }
@@ -105,6 +105,33 @@ body.empty #welcome { display: grid; }
 .name { display: block; margin-top: 8px; font-size: 15px; }
 .by { display: block; color: var(--soft); }
 .sync { display: inline-block; margin-top: 5px; background: var(--mark); border-radius: 4px; padding: 1px 7px; font-size: 13px; }
+#recap { position: fixed; inset: 0; z-index: 6; overflow-y: auto; background: var(--desk); padding: 5vh 16px; }
+#recapCard { max-width: 680px; margin: 0 auto; background: var(--paper); border-radius: 4px; padding: 44px clamp(20px, 6vw, 60px) 36px; box-shadow: 0 1px 10px rgb(80 60 30 / .16); }
+.dark #recapCard { box-shadow: none; }
+#recapCard h2 { font: 400 28px/1.25 Georgia, serif; margin: 0; }
+#recapNote { color: var(--soft); font-size: 15px; margin: 6px 0 22px; }
+#recapText { font: 19px/1.6 Bookerly, Literata, Georgia, "Palatino Linotype", serif; }
+#recapText h3 { font: 600 19px/1.4 Georgia, serif; margin: 24px 0 6px; }
+#recapText p, #recapText ul { margin: 0 0 14px; }
+#recapText ul { padding-left: 22px; }
+#castFind { width: 100%; margin-bottom: 20px; }
+.person { margin-bottom: 20px; overflow-wrap: anywhere; }
+#recapText .person h3, #who h3 { font: 600 19px/1.35 Georgia, serif; margin: 0; }
+.person .role { color: var(--soft); font: 15px/1.4 system-ui, "Segoe UI", sans-serif; }
+#recapText .person p, #who p { margin: 5px 0 0; }
+.person .aka { color: var(--soft); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; margin-top: 4px; }
+#who { position: fixed; z-index: 5; width: min(380px, calc(100vw - 24px)); max-height: 60vh; overflow-y: auto; background: var(--paper);
+  border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; box-shadow: 0 4px 18px rgb(60 40 10 / .28); font: 17px/1.5 Georgia, serif; }
+#who .person:last-of-type { margin-bottom: 0; }
+#who button { margin-top: 12px; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+#recapKey { font-size: 16px; line-height: 1.5; }
+#recapKey label { display: grid; gap: 5px; margin: 16px 0 10px; }
+#recapKey a { color: inherit; }
+#recapButtons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+#recapButtons button { font-size: 15px; padding: 8px 16px; }
+button:disabled { opacity: .5; cursor: default; }
+#away { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 12px; background: var(--paper);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 15px; box-shadow: 0 2px 8px rgb(60 40 10 / .2); }
 body.drop { outline: 3px dashed #a86f1f; outline-offset: -10px; }
 @media (max-width: 640px) { #title { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

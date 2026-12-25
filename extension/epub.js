@@ -121,6 +121,34 @@ export class Epub {
     return lo;
   }
 
+  // Plain text from word `from` up to, not including, word `to`.
+  plainText(from, to) {
+    let out = '';
+    for (const d of this.docs) {
+      if (d.w1 <= from || d.w0 >= to) continue;
+      let w = d.w0;
+      const walk = n => {
+        for (let c = n.firstChild; c && w < to; c = c.nextSibling) {
+          if (c.nodeType === 3) {
+            const toks = [...c.data.matchAll(WORD)], first = Math.max(0, from - w), stop = to - w;
+            if (toks.length ? first < toks.length : w > from) {
+              // Up to the next word, so closing punctuation stays; past the last word nothing is taken.
+              out += c.data.slice(first ? toks[first].index : 0, stop < toks.length ? toks[stop].index : undefined).replace(/\s+/g, ' ');
+            }
+            w += toks.length;
+          } else if (c.nodeType === 1 && !skipped(c)) {
+            walk(c);
+            if (/^(p|div|h[1-6]|li|tr|br|blockquote|section|pre)$/i.test(c.localName) && !out.endsWith('\n')) out += '\n';
+          }
+        }
+      };
+      const body = bodyOf(parseDoc(d.text));
+      if (body) walk(body);
+      out += '\n';
+    }
+    return out.trim();
+  }
+
   // Returns {root, css, urls}. sentenceOf(word) gives a sentence number or -1.
   async render(i, sentenceOf) {
     const { path, text, w0 } = this.docs[i];

@@ -1,5 +1,6 @@
 import { Epub } from './epub.js';
 import { findBooks, readFile, fileUrl, cleanFolders } from './library.js';
+import { writeRecap, writeCast, showText } from './recap.js';
 
 const $ = id => document.getElementById(id);
 const rt = globalThis.chrome?.runtime;
@@ -31,6 +32,7 @@ const idb = async (mode, fn) => {
 // ---------- state ----------
 let book = null, timings = null, sents = [], synced = []; // synced: books that have timings
 let doc = -1, page = 0, pages = 1, perView = 1, step = 0, renderId = 0, busy = false;
+let daysAway = 0, busyWith = new Set();
 let urls = [], following = true, current = -1, liningUp = false;
 let pos = { time: 0, duration: 0, playing: false, rate: 1, at: 0 }; // Audible's own clock
 let guard = null; // after a seek, ignores late messages from the old place
@@ -109,6 +111,10 @@ async function openBook(file, remember) {
   else notice('You can read this book, but it does not follow the audio yet: its timings have not been made.');
   current = -1;
   $('mark').style.display = 'none';
+  $('recap').hidden = true;
+  closeWho();
+  const readAt = +localStorage.getItem('read:' + book.key) || 0;
+  daysAway = readAt ? (Date.now() - readAt) / 864e5 : 0;
   setFollowing(true);
   audio.pause();
   audio.removeAttribute('src');
@@ -117,6 +123,8 @@ async function openBook(file, remember) {
   const place = JSON.parse(localStorage.getItem('place:' + book.key) || 'null');
   await show(place && place.doc < book.docs.length ? place.doc : 0, n => Math.floor((place?.frac || 0) * n + 0.001));
   tick();
+  $('away').hidden = !(daysAway >= 7 && readUpTo() > 1500);
+  $('awayText').textContent = `It has been ${Math.floor(daysAway)} days. Want a recap?`;
 }
 
 // ---------- pages ----------
@@ -146,6 +154,7 @@ function setPage(p) {
   $('fill').style.width = f * 100 + '%';
   $('where').textContent = `${Math.round(f * 100)}%  ·  page ${page + 1} of ${pages}`;
   localStorage.setItem('place:' + book.key, JSON.stringify({ doc, frac: page / pages }));
+  localStorage.setItem('read:' + book.key, Date.now());
 }
 
 // Renders one spine document. pick(pageCount) chooses the page.
@@ -200,6 +209,7 @@ function setFollowing(on) {
   $('back').hidden = on || current < 0;
 }
 async function turn(dir) {
+  closeWho();
   if (!book || busy) return;
   setFollowing(false);
   const p = page + dir;
@@ -376,7 +386,7 @@ $('stage').addEventListener('click', e => {
 // Mouse wheel or touchpad: one page per notch or swipe.
 let wheelSum = 0, wheelAt = 0, turnedAt = 0;
 addEventListener('wheel', e => {
-  if (e.ctrlKey || !book || !$('library').hidden || e.target.closest?.('#settings, select')) return;
+  if (e.ctrlKey || !book || !$('library').hidden || !$('recap').hidden || e.target.closest?.('#settings, select')) return;
   e.preventDefault();
   const now = Date.now(), d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode ? 40 : 1);
   if (now - wheelAt > 250 || d * wheelSum < 0) wheelSum = 0;
@@ -401,6 +411,8 @@ $('track').onclick = e => {
   show(i, n => Math.floor((w - d.w0) / Math.max(1, d.w1 - d.w0) * n));
 };
 addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('who').hidden) { closeWho(); return; }
+  if (!$('recap').hidden) { if (e.key === 'Escape') $('recap').hidden = true; return; }
   if (!$('library').hidden) { if (e.key === 'Escape' && book) $('library').hidden = true; return; }
   if (e.key === 'Escape') { $('settings').hidden = true; if (liningUp) { liningUp = false; notice(''); } return; }
   if (e.target.closest?.('input, select, textarea') || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -488,6 +500,148 @@ addEventListener('mousemove', awake);
 addEventListener('keydown', awake);
 awake();
 
+// ---------- recap and characters ----------
+let panel = 'recap';
+// Where the reader is: the spoken sentence while following, otherwise the start of the page on screen.
+function readUpTo() {
+  if (following && current >= 0) return sents[current].w1;
+  const d = book.docs[doc];
+  return Math.floor(d.w0 + (d.w1 - d.w0) * (page / pages));
+}
+const percentOf = w => Math.max(1, Math.round(w / book.wordCount * 100));
+const geminiKey = () => localStorage.getItem('gemini') || '';
+const store = (kind, b = book) => JSON.parse(localStorage.getItem(kind + ':' + b.key) || '[]');
+// The newest one that does not go past the reader's place: a later one would spoil the story.
+function saved(kind) {
+  const w = readUpTo() + 50;
+  return [].concat(store(kind)).filter(r => r.w <= w).sort((a, b) => b.w - a.w)[0] || null;
+}
+function keep(kind, b, item) {
+  const all = [].concat(store(kind, b)).filter(r => Math.abs(r.w - item.w) >= 200);
+  localStorage.setItem(kind + ':' + b.key, JSON.stringify([...all, item].sort((x, y) => x.w - y.w).slice(-6)));
+}
+
+function personCard(p) {
+  const el = document.createElement('div');
+  el.className = 'person';
+  const add = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; n.textContent = text; el.append(n); };
+  add('h3', '', p.name);
+  if (p.role) add('div', 'role', p.role);
+  if (p.about) add('p', '', p.about);
+  if (p.aliases.length) add('div', 'aka', 'Also called ' + p.aliases.join(', '));
+  return el;
+}
+function drawCast(people) {
+  const q = $('castFind').value.trim().toLowerCase();
+  const hits = people.filter(p => [p.name, p.role, ...p.aliases].join(' ').toLowerCase().includes(q));
+  $('recapText').replaceChildren(...hits.map(personCard));
+  if (!hits.length) $('recapText').textContent = 'Nobody by that name so far.';
+}
+function drawPanel(note) {
+  const old = saved(panel), w = readUpTo(), busyNow = busyWith.has(panel + book.key), cast = panel === 'cast';
+  $('recapTitle').textContent = cast ? 'Characters' : 'Previously on';
+  $('recapKey').hidden = !!geminiKey();
+  $('recapGo').disabled = busyNow;
+  $('recapGo').hidden = !!old && w - old.w < 200;
+  $('recapGo').textContent = old ? 'Update to where I am' : cast ? 'List the characters' : 'Write a recap';
+  $('castFind').hidden = !(cast && old?.people.length > 8);
+  if (!old) $('recapText').replaceChildren(); else if (cast) drawCast(old.people); else showText(old.text, $('recapText'));
+  $('recapNote').textContent = note || (busyNow ? (cast ? 'Listing the characters' : 'Writing your recap') + '. This can take up to a minute.'
+    : old ? `${book.title}, up to ${percentOf(old.w)}%. Nothing after that is given away.`
+    : `${book.title}, up to where you are now (${percentOf(w)}%).`);
+}
+async function makePanel() {
+  const key = $('gemini2').value.trim() || geminiKey();
+  if (!key) { drawPanel('Paste your Gemini key first.'); $('gemini2').focus(); return; }
+  localStorage.setItem('gemini', $('gemini').value = key);
+  $('gemini2').value = '';
+  const b = book, kind = panel, w = readUpTo(), old = saved(kind), id = kind + b.key;
+  if (busyWith.has(id)) return;
+  const text = b.plainText(old ? old.w : 0, w);
+  if (!old && text.length < 1500) { drawPanel('You have only just started this book, so there is nothing to show yet.'); return; }
+  busyWith.add(id);
+  drawPanel();
+  let note = '';
+  try {
+    const ask = { key, title: b.title, percent: percentOf(w), days: daysAway, text };
+    if (kind === 'cast') keep(kind, b, { w, people: await writeCast({ ...ask, previous: old?.people }), at: Date.now() });
+    else keep(kind, b, { w, text: await writeRecap({ ...ask, previous: old?.text }), at: Date.now() });
+  } catch (e) { note = e.message; }
+  busyWith.delete(id);
+  if (book === b && panel === kind && !$('recap').hidden) drawPanel(note);
+}
+function openPanel(kind) {
+  if (!book) return;
+  panel = kind;
+  closeWho();
+  $('castFind').value = '';
+  $('away').hidden = $('settings').hidden = true;
+  $('recap').hidden = false;
+  $('recap').scrollTop = 0;
+  drawPanel();
+  const old = saved(kind);
+  // A recap is about now, so it brings itself up to date. The character list opens at once and is updated on request.
+  if (geminiKey() && (!old || (kind === 'recap' && readUpTo() - old.w >= 200))) makePanel();
+}
+$('recapBtn').onclick = $('awayYes').onclick = () => openPanel('recap');
+$('castBtn').onclick = () => openPanel('cast');
+$('castFind').oninput = () => { const old = saved('cast'); if (old) drawCast(old.people); };
+$('awayNo').onclick = () => { $('away').hidden = true; };
+$('recapGo').onclick = makePanel;
+$('recapClose').onclick = () => { $('recap').hidden = true; };
+$('gemini').value = geminiKey();
+$('gemini').onchange = () => localStorage.setItem('gemini', $('gemini').value.trim());
+
+// Right-click a name in the text: who is this?
+const namesOf = p => [p.name, ...p.aliases];
+const bare = s => s.toLowerCase().replace(/\u2019/g, "'").replace(/'s$/, '');
+const SMALL = new Set('the of and a an mr mrs ms miss dr sir lady lord king queen'.split(' '));
+function wordAt(x, y) {
+  const p = document.caretPositionFromPoint?.(x, y, { shadowRoots: [host] });
+  if (p?.offsetNode?.nodeType !== 3) return '';
+  for (const m of p.offsetNode.data.matchAll(/[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/gu)) {
+    if (m.index <= p.offset && p.offset <= m.index + m[0].length) return m[0];
+  }
+  return '';
+}
+const partsOf = p => new Set(namesOf(p).flatMap(n => n.split(/\s+/)).map(t => bare(t.replace(/[^\p{L}\p{N}'\u2019-]/gu, ''))).filter(t => t.length > 1 && !SMALL.has(t)));
+function whoIs(people, word, sentence) {
+  const byPart = w => /^\p{Lu}/u.test(w) ? people.filter(p => partsOf(p).has(bare(w))) : [];
+  const exact = /^\p{Lu}/u.test(word) ? people.filter(p => namesOf(p).some(n => bare(n) === bare(word))) : [];
+  const one = exact.length ? exact : byPart(word);
+  if (one.length) return one.slice(0, 4);
+  // Books mostly use a first name or nickname, so any capitalised part of a name counts.
+  const words = sentence.match(/[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/gu) || [];
+  const hits = new Set(words.flatMap(byPart));
+  return people.filter(p => hits.has(p)).slice(0, 6);
+}
+function closeWho() { $('who').hidden = true; }
+content.addEventListener('contextmenu', e => {
+  if (!book || String(getSelection())) return;
+  const hit = e.target.closest?.('[data-s]'), word = wordAt(e.clientX, e.clientY);
+  if (!hit && !word) return;
+  e.preventDefault();
+  const sentence = hit ? [...spans(hit.dataset.s)].map(n => n.textContent).join('') : word;
+  const list = saved('cast'), box = $('who');
+  const say = t => { const p = document.createElement('p'); p.textContent = t; return p; };
+  const found = list ? whoIs(list.people, word, sentence) : [];
+  box.replaceChildren(...(found.length ? found.map(personCard)
+    : [say(list ? 'Nobody from your character list is mentioned here.' : 'There is no character list for this part of the book yet.')]));
+  if (!found.length) {
+    const go = document.createElement('button');
+    go.id = 'whoGo';
+    go.textContent = list ? 'Open Characters' : 'List the characters';
+    go.onclick = () => openPanel('cast');
+    box.append(go);
+  }
+  box.hidden = false;
+  box.scrollTop = 0;
+  const r = box.getBoundingClientRect();
+  box.style.left = Math.max(12, Math.min(e.clientX - 40, innerWidth - r.width - 12)) + 'px';
+  box.style.top = (e.clientY + 22 + r.height < innerHeight - 8 ? e.clientY + 22 : Math.max(8, e.clientY - r.height - 18)) + 'px';
+});
+addEventListener('pointerdown', e => { if (!e.target.closest?.('#who')) closeWho(); }, true);
+
 // ---------- library ----------
 let shelf = null, folders = [];
 async function loadFolders() {
@@ -564,6 +718,6 @@ $('pickOther').onclick = () => $('bookFile').click();
 applyOpts();
 synced = await getJson('timings/index.json') || [];
 await loadFolders();
-const saved = await idb('readonly', s => s.get('epub')).catch(() => null);
-if (saved) await openBook(saved, false);
+const lastBook = await idb('readonly', s => s.get('epub')).catch(() => null);
+if (lastBook) await openBook(lastBook, false);
 if (!book) await openLibrary();
