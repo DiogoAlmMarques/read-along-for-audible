@@ -1,13 +1,16 @@
-// Recap and Characters: spoiler-free help written by Claude or ChatGPT with the reader's own API key.
+// Recap and Characters: spoiler-free help written by Claude, ChatGPT or Gemini with the reader's own API key.
 // Only the text before the reader's place is sent, and only when one of them is asked for.
 
-// Both use the company's small, cheap model with room for a whole novel. The newest one is looked up
+// Each uses the company's small, cheap model with room for a whole novel. The newest one is looked up
 // each time, so this keeps working when models change. A larger model is the fallback.
 const newest = (ids, family) => ids.map(id => family.exec(id)).filter(Boolean).sort((a, b) => version(b) - version(a)).map(m => m[0]).slice(0, 1);
 const version = m => +m[1].replace('-', '.');
 export const SERVICES = {
   claude: {
     name: 'Claude',
+    maker: 'Anthropic',
+    keys: 'https://platform.claude.com/settings/keys',
+    looks: /^sk-ant-/,
     api: 'https://api.anthropic.com/v1/',
     headers: key => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }),
     list: 'models?limit=1000',
@@ -17,6 +20,9 @@ export const SERVICES = {
   },
   chatgpt: {
     name: 'ChatGPT',
+    maker: 'OpenAI',
+    keys: 'https://platform.openai.com/api-keys',
+    looks: /^sk-(?!ant-)/,
     api: 'https://api.openai.com/v1/',
     headers: key => ({ authorization: 'Bearer ' + key }),
     list: 'models',
@@ -25,8 +31,22 @@ export const SERVICES = {
     read: j => ({ text: (j.output || []).filter(o => o.type === 'message').flatMap(o => o.content || []).filter(c => c.type === 'output_text').map(c => c.text).join(''),
       why: j.incomplete_details?.reason }),
   },
+  gemini: {
+    name: 'Gemini',
+    maker: 'Google',
+    keys: 'https://aistudio.google.com/apikey',
+    looks: /^AIza/,
+    api: 'https://generativelanguage.googleapis.com/v1beta/',
+    headers: key => ({ 'x-goog-api-key': key }),
+    list: 'models?pageSize=1000',
+    pick: ids => [...newest(ids, /^gemini-(\d+(?:\.\d+)?)-flash$/), ...newest(ids, /^gemini-(\d+(?:\.\d+)?)-flash-lite$/)],
+    ask: (model, text, json) => [`models/${model}:generateContent`, { contents: [{ role: 'user', parts: [{ text }] }], ...(json && { generationConfig: { responseMimeType: 'application/json' } }) }],
+    read: j => ({ text: (j.candidates?.[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join(''),
+      why: j.candidates?.[0]?.finishReason || j.promptFeedback?.blockReason }),
+  },
 };
-export const serviceOf = key => /^sk-ant-/.test(key) ? SERVICES.claude : /^sk-/.test(key) ? SERVICES.chatgpt : null;
+// Which company a key belongs to, going by how it starts.
+export const serviceOf = key => Object.keys(SERVICES).find(k => SERVICES[k].looks.test(key)) || null;
 
 async function call(service, key, path, body) {
   let r;
@@ -40,18 +60,20 @@ async function call(service, key, path, body) {
   const j = await r.json().catch(() => ({}));
   if (r.ok) return j;
   const said = j.error?.message || '', noCredit = /credit balance|insufficient_quota|exceeded your current quota|billing/i.test(`${j.error?.code} ${j.error?.type} ${said}`);
-  const e = new Error(noCredit ? `This ${service.name} key has no credit. API credit is bought separately from a ${service.name} subscription.`
+  const badKey = r.status === 401 || /api key not valid|API_KEY_INVALID/i.test(JSON.stringify(j.error || ''));
+  const e = new Error(badKey ? `${service.name} did not accept that key. Check it and paste it again.` : noCredit ? `This ${service.name} key has no credit. API credit is bought separately from a ${service.name} subscription.`
     : r.status === 401 ? `${service.name} did not accept that key. Check it in Settings.`
     : r.status === 429 ? `Your ${service.name} key has reached its limit for now. Wait a minute and try again.`
     : `${service.name} answered with an error (${r.status}). ${said}`);
-  e.tryNext = !noCredit && [403, 404, 429, 500, 503, 529].includes(r.status);
+  e.badKey = badKey;
+  e.tryNext = !badKey && !noCredit && [403, 404, 429, 500, 503, 529].includes(r.status);
   throw e;
 }
 
-async function askAI(key, ask, json) {
-  const service = serviceOf(key);
-  if (!service) throw new Error('That is not a Claude or ChatGPT API key. They start with sk-ant- or sk-. Check it in Settings.');
-  const models = service.pick(((await call(service, key, service.list)).data || []).map(m => m.id));
+async function askAI(name, key, ask, json) {
+  const service = SERVICES[name];
+  const all = await call(service, key, service.list);
+  const models = service.pick((all.data || all.models || []).map(m => m.id || m.name.replace('models/', '')));
   if (!models.length) throw new Error(`This key cannot use a suitable ${service.name} model.`);
   let last;
   for (const m of models) {
@@ -76,9 +98,9 @@ const RULES = `Rules:
 - Match the tone of the book. Use short paragraphs under small headings, **bold** for key names, and no more than about 350 words.
 - Write in the language of the text. Give only the recap, with no introduction about yourself.`;
 
-export function writeRecap({ key, title, percent, days, text, previous }) {
+export function writeRecap({ service, key, title, percent, days, text, previous }) {
   const away = days >= 1 ? ` I last read it ${Math.round(days)} day${Math.round(days) === 1 ? '' : 's'} ago.` : '';
-  return askAI(key, previous
+  return askAI(service, key, previous
     ? `I am reading "${title}" and am now ${percent}% of the way through.${away} Below are the recap you wrote earlier and the text I have read since. Write a fresh "previously on" recap for where I am now: shorten the older events, and give the new part the detail.\n\n${RULES}\n\n<earlier_recap>\n${previous}\n</earlier_recap>\n\n<text_since>\n${text}\n</text_since>`
     : `I am reading "${title}" and am ${percent}% of the way through.${away} Below is everything I have read so far. Write a "previously on" recap that gets me back into it.\n\n${RULES}\n\n<text_so_far>\n${text}\n</text_so_far>`);
 }
@@ -92,8 +114,8 @@ const CAST_RULES = `Rules:
 - Write in the language of the text.
 Answer with JSON only, in this shape: {"people":[{"name":"","aliases":[""],"role":"","about":""}]}`;
 
-export async function writeCast({ key, title, percent, text, previous }) {
-  const out = await askAI(key, previous
+export async function writeCast({ service, key, title, percent, text, previous }) {
+  const out = await askAI(service, key, previous
     ? `I am reading "${title}" and am now ${percent}% of the way through. Below are the character list you made earlier and the text I have read since. Give the complete list again for where I am now: keep everyone who still matters, correct what has changed and add who is new.\n\n${CAST_RULES}\n\n<earlier_list>\n${JSON.stringify({ people: previous })}\n</earlier_list>\n\n<text_since>\n${text}\n</text_since>`
     : `I am reading "${title}" and am ${percent}% of the way through. Below is everything I have read so far. List the characters, so that I can look up who someone is.\n\n${CAST_RULES}\n\n<text_so_far>\n${text}\n</text_so_far>`,
   true);

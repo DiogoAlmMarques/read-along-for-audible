@@ -128,6 +128,7 @@ body.empty #welcome { display: grid; }
 #who button { margin-top: 12px; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
 #recapKey { font-size: 16px; line-height: 1.5; }
 #recapKey label { display: grid; gap: 5px; margin: 16px 0 10px; }
+#recapKey select { font-size: 16px; padding: 7px 10px; width: 100%; }
 #recapKey a { color: inherit; }
 #recapButtons, #syncButtons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
 #recapButtons button, #syncButtons button { font-size: 15px; padding: 8px 16px; }

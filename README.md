@@ -16,8 +16,8 @@ It works in Brave and other Chromium browsers (version 116 or later).
 - Finds the ebooks in the folders you choose, with covers and search
 - Makes any of your books follow its audiobook at the press of a button, with a progress bar
 - Remembers your page and sync offset for each book
-- **Recap**: a "previously on" up to your page, without spoilers (optional, uses Claude or ChatGPT)
-- **Characters**: who's who up to your page; right-click a name in the text to see who it is (optional, uses Claude or ChatGPT)
+- **Recap**: a "previously on" up to your page, without spoilers (optional, uses Claude, ChatGPT or Gemini)
+- **Characters**: who's who up to your page; right-click a name in the text to see who it is (optional, uses Claude, ChatGPT or Gemini)
 
 You need your own DRM-free `.epub` and audiobook file. No books, audio or timings are included.
 
@@ -53,7 +53,7 @@ python make_timings.py "BOOK.epub" "AUDIOBOOK.m4b"
 
 ## Recap and Characters
 
-Both are optional and need your own API key for Claude or ChatGPT. Get a [Claude key](https://platform.claude.com/settings/keys) or a [ChatGPT key](https://platform.openai.com/api-keys), then paste it in the reader's Settings. A Claude or ChatGPT subscription doesn't include one: API credit is bought separately, and the reader uses each company's small, cheap model.
+Both are optional and need your own API key. Pick Claude, ChatGPT or Gemini in the reader and paste a [Claude key](https://platform.claude.com/settings/keys), a [ChatGPT key](https://platform.openai.com/api-keys) or a [Gemini key](https://aistudio.google.com/apikey). Gemini has free keys. For Claude and ChatGPT, a subscription doesn't include one: API credit is bought separately. The reader uses each company's small, cheap model.
 
 - **Recap** gets you back into the story. It is saved for each book, and the reader offers one when you come back after a week.
 - **Characters** lists the people you have met so far. Right-click a name in the book to see who it is.
@@ -68,7 +68,7 @@ The AI only gets the text before your place in the book, so neither one can see 
 
 ## Privacy
 
-The extension collects nothing. It only goes online when you ask for a recap or a character list. Then the book's title and the text up to your place go to Anthropic (Claude) or OpenAI (ChatGPT), whichever your key is for. Your key stays in the extension's storage in your browser and is sent only to that company. If you never use Recap or Characters, nothing is sent.
+The extension collects nothing. It only goes online when you ask for a recap or a character list. Then the book's title and the text up to your place go to the company you picked: Anthropic (Claude), OpenAI (ChatGPT) or Google (Gemini). With a free Gemini key, Google may use that text to improve its products. Your keys stay in the extension's storage in your browser, and each is sent only to its own company. If you never use Recap or Characters, nothing is sent.
 
 On Audible's player page it reads the playback position, speed, volume and chapter label, and changes play, pause, position, speed and volume. It doesn't read your account or save any audio.
 

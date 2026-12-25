@@ -1,6 +1,6 @@
 import { Epub } from './epub.js';
 import { findBooks, findAudio, fit, readFile, fileUrl, cleanFolders } from './library.js';
-import { writeRecap, writeCast, showText } from './recap.js';
+import { writeRecap, writeCast, showText, SERVICES, serviceOf } from './recap.js';
 
 const $ = id => document.getElementById(id);
 const rt = globalThis.chrome?.runtime;
@@ -542,7 +542,26 @@ function readUpTo() {
   return Math.floor(d.w0 + (d.w1 - d.w0) * (page / pages));
 }
 const percentOf = w => Math.max(1, Math.round(w / book.wordCount * 100));
-const aiKey = () => localStorage.getItem('aiKey') || '';
+// One key per company, so switching back and forth does not lose them.
+let badKey = false;
+const aiName = () => SERVICES[localStorage.getItem('aiService')] ? localStorage.getItem('aiService') : 'claude';
+const aiKey = () => localStorage.getItem('aiKey:' + aiName()) || '';
+function setAI(name, key) {
+  localStorage.setItem('aiService', name);
+  if (key !== undefined) localStorage.setItem('aiKey:' + name, key);
+  badKey = false;
+  drawAI();
+}
+function drawAI() {
+  const s = SERVICES[aiName()];
+  $('aiPick1').value = $('aiPick2').value = aiName();
+  $('aiKey1').value = aiKey();
+  $('aiGet').href = s.keys;
+  $('aiGet').textContent = `Get a ${s.name} key`;
+  $('aiAbout').textContent = `When you ask for one, the title and text of this book up to your place are sent to ${s.maker}. ` + (aiName() === 'gemini'
+    ? 'Gemini has free keys. With a free key, Google may use what you send to improve its products.'
+    : `A ${s.name} subscription does not include an API key: you add a little credit on their site, and each recap uses some of it.`);
+}
 const store = (kind, b = book) => JSON.parse(localStorage.getItem(kind + ':' + b.key) || '[]');
 // The newest one that does not go past the reader's place: a later one would spoil the story.
 function saved(kind) {
@@ -573,7 +592,7 @@ function drawCast(people) {
 function drawPanel(note) {
   const old = saved(panel), w = readUpTo(), busyNow = busyWith.has(panel + book.key), cast = panel === 'cast';
   $('recapTitle').textContent = cast ? 'Characters' : 'Previously on';
-  $('recapKey').hidden = !!aiKey();
+  $('recapKey').hidden = !!aiKey() && !badKey;
   $('recapGo').disabled = busyNow;
   $('recapGo').hidden = !!old && w - old.w < 200;
   $('recapGo').textContent = old ? 'Update to where I am' : cast ? 'List the characters' : 'Write a recap';
@@ -584,7 +603,9 @@ function drawPanel(note) {
     : `${book.title}, up to where you are now (${percentOf(w)}%).`);
 }
 async function makePanel() {
-  const key = $('aiKey2').value.trim() || aiKey();
+  const typed = $('aiKey2').value.trim();
+  if (typed) setAI(serviceOf(typed) || aiName(), typed);
+  const key = aiKey(), service = aiName();
   if (!key) { drawPanel('Paste your key first.'); $('aiKey2').focus(); return; }
   localStorage.setItem('aiKey', $('aiKey1').value = key);
   $('aiKey2').value = '';
@@ -596,10 +617,10 @@ async function makePanel() {
   drawPanel();
   let note = '';
   try {
-    const ask = { key, title: b.title, percent: percentOf(w), days: daysAway, text };
+    const ask = { service, key, title: b.title, percent: percentOf(w), days: daysAway, text };
     if (kind === 'cast') keep(kind, b, { w, people: await writeCast({ ...ask, previous: old?.people }), at: Date.now() });
     else keep(kind, b, { w, text: await writeRecap({ ...ask, previous: old?.text }), at: Date.now() });
-  } catch (e) { note = e.message; }
+  } catch (e) { note = e.message; badKey = !!e.badKey; }
   busyWith.delete(id);
   if (book === b && panel === kind && !$('recap').hidden) drawPanel(note);
 }
@@ -622,9 +643,18 @@ $('castFind').oninput = () => { const old = saved('cast'); if (old) drawCast(old
 $('awayNo').onclick = () => { $('away').hidden = true; };
 $('recapGo').onclick = makePanel;
 $('recapClose').onclick = () => { $('recap').hidden = true; };
-localStorage.removeItem('gemini'); // no longer used
-$('aiKey1').value = aiKey();
-$('aiKey1').onchange = () => localStorage.setItem('aiKey', $('aiKey1').value.trim());
+if (localStorage.getItem('aiKey')) { // from when there was one key for everything
+  const k = localStorage.getItem('aiKey');
+  if (serviceOf(k)) setAI(serviceOf(k), k);
+  localStorage.removeItem('aiKey');
+}
+drawAI();
+$('aiPick1').onchange = $('aiPick2').onchange = e => {
+  setAI(e.target.value);
+  $('aiKey2').value = '';
+  if (book && !$('recap').hidden) { badKey = true; drawPanel(aiKey() ? `Your saved ${SERVICES[aiName()].name} key will be used.` : ''); }
+};
+$('aiKey1').onchange = () => { const k = $('aiKey1').value.trim(); setAI(serviceOf(k) || aiName(), k); };
 
 // Right-click a name in the text: who is this?
 const namesOf = p => [p.name, ...p.aliases];

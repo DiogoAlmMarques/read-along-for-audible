@@ -32,7 +32,8 @@
   <button id="lineUp">Line up: click the line you hear</button>
   <label>Book folders, one per line <textarea id="folders" rows="3" spellcheck="false" placeholder="D:/Books"></textarea></label>
   <label>Audiobook folders, one per line <textarea id="audioFolders" rows="2" spellcheck="false" placeholder="D:/Audiobooks"></textarea></label>
-  <label>Claude or ChatGPT key, for Recap and Characters <input id="aiKey1" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key"></label>
+  <label>Recap and Characters written by <select id="aiPick1"><option value="claude">Claude</option><option value="chatgpt">ChatGPT</option><option value="gemini">Gemini</option></select></label>
+  <label>API key <input id="aiKey1" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key"></label>
   <button id="syncOpen">Make this book follow the audio</button>
   <button id="changeBook">Open another ebook</button>
 </section>
@@ -62,10 +63,10 @@
     <input id="castFind" type="search" placeholder="Find someone" aria-label="Find someone" hidden>
     <div id="recapText"></div>
     <div id="recapKey" hidden>
-      <p>Recap and Characters are written by Claude or ChatGPT, using your own API key. When you ask for one, the title and text of this book up to your place are sent to Anthropic (Claude) or OpenAI (ChatGPT).</p>
-      <p>A Claude or ChatGPT subscription does not include an API key. You add a little credit on their site, and each recap uses some of it.</p>
-      <label>Claude or ChatGPT key <input id="aiKey2" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-... or sk-..."></label>
-      <p><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">Get a Claude key</a> or <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">get a ChatGPT key</a></p>
+      <label>Written by <select id="aiPick2"><option value="claude">Claude</option><option value="chatgpt">ChatGPT</option><option value="gemini">Gemini</option></select></label>
+      <label>API key <input id="aiKey2" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key"></label>
+      <p><a id="aiGet" target="_blank" rel="noreferrer"></a></p>
+      <p id="aiAbout"></p>
     </div>
     <div id="recapButtons">
       <button id="recapGo">Write a recap</button>
