@@ -12,7 +12,7 @@ It works in Brave and other Chromium browsers (version 116 or later).
 - Paper look with adjustable warmth, plus a dark mode
 - Click a sentence to jump the audio there
 - Page turning with the mouse wheel, the arrow keys or a click beside the page
-- Playback speed control
+- Playback speed and volume control
 - Finds the ebooks in the folders you choose, with covers and search
 - Makes any of your books follow its audiobook at the press of a button, with a progress bar
 - Remembers your page and sync offset for each book
@@ -70,7 +70,7 @@ The AI only gets the text before your place in the book, so neither one can see 
 
 The extension collects nothing. It only goes online when you ask for a recap or a character list. Then the book's title and the text up to your place go to Anthropic (Claude) or OpenAI (ChatGPT), whichever your key is for. Your key stays in the extension's storage in your browser and is sent only to that company. If you never use Recap or Characters, nothing is sent.
 
-On Audible's player page it reads the playback position, speed and chapter label, and presses play, pause, jump and speed. It doesn't read your account or save any audio.
+On Audible's player page it reads the playback position, speed, volume and chapter label, and changes play, pause, position, speed and volume. It doesn't read your account or save any audio.
 
 The helper runs only when you ask for timings. It works on your computer, sends nothing anywhere apart from downloading the speech model, and only this extension can start it.
 

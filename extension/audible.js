@@ -64,6 +64,7 @@
       const state = {
         playing: !media.paused && !media.ended && media.readyState > 2,
         rate: media.playbackRate || 1,
+        volume: media.muted ? 0 : media.volume,
       };
       if (d === null) return { ...base, ...state, time: null, duration: null, method: 'loading' };
       if (d >= WHOLE_BOOK_MIN) {
@@ -99,7 +100,7 @@
 
   const soft = () => send(false), hard = () => send(true);
   const EVENTS = { timeupdate: soft, play: hard, playing: hard, pause: hard, seeked: hard, seeking: hard,
-    ratechange: hard, waiting: hard, ended: hard, durationchange: hard };
+    ratechange: hard, volumechange: hard, waiting: hard, ended: hard, durationchange: hard };
   function attach(next) {
     if (next === media) return;
     if (media) for (const e in EVENTS) media.removeEventListener(e, EVENTS[e]);
@@ -170,13 +171,23 @@
       : fail('rate_reverted', 'Audible put its own speed back. Change the speed in the Audible tab; the text will keep up.');
   }
 
+  async function setVolume(volume) {
+    if (!media) return fail('no_player', 'No player found on the Audible page.');
+    if (!(volume >= 0 && volume <= 1)) return fail('bad_volume', 'That volume is not possible.');
+    media.muted = false;
+    media.volume = volume;
+    await sleep(500); // make sure Audible did not put its own volume back
+    return !media.muted && Math.abs(media.volume - volume) < 0.02 ? { ok: true, pos: snapshot() }
+      : fail('volume_reverted', 'Audible put its own volume back. Change the volume in the Audible tab.');
+  }
+
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !msg || msg.type !== 'cmd') return;
     if (!media) attach(findMedia());
     const pos = snapshot();
     if (!pos && !playButton()) return; // a frame without the player stays silent
     if (msg.action === 'status') { reply(pos ? { ok: true, pos } : fail('no_position', 'No position yet.')); return; }
-    const run = msg.action === 'toggle' ? toggle() : msg.action === 'seek' ? seek(msg.time) : msg.action === 'rate' ? setRate(msg.rate)
+    const run = msg.action === 'toggle' ? toggle() : msg.action === 'seek' ? seek(msg.time) : msg.action === 'rate' ? setRate(msg.rate) : msg.action === 'volume' ? setVolume(msg.volume)
       : Promise.resolve(fail('unknown_action', 'Unknown command.'));
     run.then(reply, (e) => reply({ ok: false, error: 'internal', message: String(e) }));
     return true;

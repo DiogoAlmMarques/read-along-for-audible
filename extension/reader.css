@@ -42,8 +42,8 @@ input[type=range], input[type=checkbox] { accent-color: #8a6a3a; }
 #bar { grid-row: 1; display: flex; align-items: center; gap: 10px; padding: 0 16px; color: var(--soft); }
 #title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #status { margin-left: auto; white-space: nowrap; }
-#bar, #foot button, #foot select { transition: opacity .4s; }
-body.idle #bar:not(:focus-within), body.idle #foot button:not(:focus-visible), body.idle #foot select:not(:focus-visible) { opacity: 0; }
+#bar, #foot button, #foot select, #volumeBox { transition: opacity .4s; }
+body.idle #bar:not(:focus-within), body.idle #foot button:not(:focus-visible), body.idle #foot select:not(:focus-visible), body.idle #volumeBox:not(:focus-within) { opacity: 0; }
 
 #stage { grid-row: 2; display: flex; justify-content: center; min-height: 0; cursor: pointer; }
 #page {
@@ -56,6 +56,8 @@ body.empty #stage, body.empty #foot { visibility: hidden; }
 
 #foot { grid-row: 3; display: flex; align-items: center; gap: 14px; padding: 0 16px; color: var(--soft); font-size: 13px; }
 #play { min-width: 66px; }
+#volumeBox { display: flex; align-items: center; gap: 6px; }
+#volume { width: 90px; margin: 0; cursor: pointer; }
 #track { position: relative; flex: 1; height: 20px; cursor: pointer; }
 #track::before, #fill { content: ""; position: absolute; left: 0; top: 9px; height: 2px; background: var(--line); }
 #track::before { right: 0; }

@@ -7,7 +7,7 @@ const rt = globalThis.chrome?.runtime;
 const GAP = 60;
 
 // ---------- saved settings ----------
-const opts = Object.assign({ size: 21, warmth: 45, two: false, dark: false, rate: 1, offset: 0, source: 'audible' },
+const opts = Object.assign({ size: 21, warmth: 45, two: false, dark: false, rate: 1, volume: 1, offset: 0, source: 'audible' },
   JSON.parse(localStorage.getItem('opts') || '{}'));
 const saveOpts = () => {
   localStorage.setItem('opts', JSON.stringify(opts));
@@ -264,6 +264,19 @@ function setSpeed(rate) {
   if (local()) { opts.rate = rate; audio.defaultPlaybackRate = audio.playbackRate = rate; saveOpts(); }
   else send({ type: 'cmd', action: 'rate', rate });
 }
+let volumeAsked = 0, volumeTimer = 0;
+function showVolume() { // follows the real volume, also when it is changed in Audible
+  const v = local() ? opts.volume : pos.volume;
+  if (!Number.isFinite(v) || Date.now() - volumeAsked < 1200) return;
+  const n = Math.round(v * 100);
+  if (+$('volume').value !== n) $('volume').value = n;
+}
+function setVolume(v) {
+  volumeAsked = Date.now();
+  if (local()) { opts.volume = audio.volume = v; saveOpts(); return; }
+  clearTimeout(volumeTimer); // one order after a drag, not one for every step
+  volumeTimer = setTimeout(() => send({ type: 'cmd', action: 'volume', volume: v }), 60);
+}
 function toggle() {
   if (!local()) { send({ type: 'cmd', action: 'toggle' }); return; }
   if (!audio.src) $('audioFile').click();
@@ -306,7 +319,7 @@ rt?.onMessage?.addListener(m => {
     if (Date.now() < guard.until && Math.abs(m.time - guard.time) > 4) return;
     guard = null;
   }
-  pos = { time: m.time, duration: m.duration, playing: !!m.playing, rate: m.rate || 1, at: m.at || Date.now() };
+  pos = { time: m.time, duration: m.duration, playing: !!m.playing, rate: m.rate || 1, volume: m.volume, at: m.at || Date.now() };
   tick();
 });
 
@@ -324,6 +337,7 @@ function startAudio(name, src) {
   audio.dataset.name = name;
   audio.src = src;
   audio.defaultPlaybackRate = audio.playbackRate = opts.rate;
+  audio.volume = opts.volume;
   audio.addEventListener('loadedmetadata', () => {
     audio.currentTime = +localStorage.getItem('at:' + name) || 0;
     if (timings && Math.abs(audio.duration - timings.duration) > 5) {
@@ -344,6 +358,7 @@ audio.addEventListener('seeked', saveAt);
 async function tick() {
   $('play').textContent = playing() ? 'Pause' : 'Play';
   showSpeed();
+  showVolume();
   if (book) {
     $('status').textContent = local() ? (audio.src ? '' : 'Choose the audio file to start')
       : Date.now() - unplaced < 5000 ? 'Audible is not showing which chapter this is' : !pos.at ? 'Waiting for Audible' : pos.playing && !live() ? 'Lost contact with Audible' : '';
@@ -409,6 +424,14 @@ addEventListener('wheel', e => {
 }, { passive: false });
 $('back').onclick = () => { setFollowing(true); tick(); };
 $('play').onclick = toggle;
+$('volume').oninput = () => setVolume(+$('volume').value / 100);
+$('volume').onchange = () => $('volume').blur(); // so the arrow keys turn pages again
+$('volumeBox').addEventListener('wheel', e => {
+  e.preventDefault();
+  e.stopPropagation();
+  $('volume').value = +$('volume').value + (e.deltaY < 0 ? 5 : -5);
+  setVolume(+$('volume').value / 100);
+}, { passive: false });
 $('speed').onchange = () => { setSpeed(+$('speed').value); $('speed').blur(); };
 $('notice').onclick = () => notice('');
 $('track').onclick = e => {
