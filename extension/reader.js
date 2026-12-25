@@ -509,7 +509,7 @@ function readUpTo() {
   return Math.floor(d.w0 + (d.w1 - d.w0) * (page / pages));
 }
 const percentOf = w => Math.max(1, Math.round(w / book.wordCount * 100));
-const geminiKey = () => localStorage.getItem('gemini') || '';
+const aiKey = () => localStorage.getItem('aiKey') || '';
 const store = (kind, b = book) => JSON.parse(localStorage.getItem(kind + ':' + b.key) || '[]');
 // The newest one that does not go past the reader's place: a later one would spoil the story.
 function saved(kind) {
@@ -540,7 +540,7 @@ function drawCast(people) {
 function drawPanel(note) {
   const old = saved(panel), w = readUpTo(), busyNow = busyWith.has(panel + book.key), cast = panel === 'cast';
   $('recapTitle').textContent = cast ? 'Characters' : 'Previously on';
-  $('recapKey').hidden = !!geminiKey();
+  $('recapKey').hidden = !!aiKey();
   $('recapGo').disabled = busyNow;
   $('recapGo').hidden = !!old && w - old.w < 200;
   $('recapGo').textContent = old ? 'Update to where I am' : cast ? 'List the characters' : 'Write a recap';
@@ -551,10 +551,10 @@ function drawPanel(note) {
     : `${book.title}, up to where you are now (${percentOf(w)}%).`);
 }
 async function makePanel() {
-  const key = $('gemini2').value.trim() || geminiKey();
-  if (!key) { drawPanel('Paste your Gemini key first.'); $('gemini2').focus(); return; }
-  localStorage.setItem('gemini', $('gemini').value = key);
-  $('gemini2').value = '';
+  const key = $('aiKey2').value.trim() || aiKey();
+  if (!key) { drawPanel('Paste your key first.'); $('aiKey2').focus(); return; }
+  localStorage.setItem('aiKey', $('aiKey1').value = key);
+  $('aiKey2').value = '';
   const b = book, kind = panel, w = readUpTo(), old = saved(kind), id = kind + b.key;
   if (busyWith.has(id)) return;
   const text = b.plainText(old ? old.w : 0, w);
@@ -581,7 +581,7 @@ function openPanel(kind) {
   drawPanel();
   const old = saved(kind);
   // A recap is about now, so it brings itself up to date. The character list opens at once and is updated on request.
-  if (geminiKey() && (!old || (kind === 'recap' && readUpTo() - old.w >= 200))) makePanel();
+  if (aiKey() && (!old || (kind === 'recap' && readUpTo() - old.w >= 200))) makePanel();
 }
 $('recapBtn').onclick = $('awayYes').onclick = () => openPanel('recap');
 $('castBtn').onclick = () => openPanel('cast');
@@ -589,8 +589,9 @@ $('castFind').oninput = () => { const old = saved('cast'); if (old) drawCast(old
 $('awayNo').onclick = () => { $('away').hidden = true; };
 $('recapGo').onclick = makePanel;
 $('recapClose').onclick = () => { $('recap').hidden = true; };
-$('gemini').value = geminiKey();
-$('gemini').onchange = () => localStorage.setItem('gemini', $('gemini').value.trim());
+localStorage.removeItem('gemini'); // no longer used
+$('aiKey1').value = aiKey();
+$('aiKey1').onchange = () => localStorage.setItem('aiKey', $('aiKey1').value.trim());
 
 // Right-click a name in the text: who is this?
 const namesOf = p => [p.name, ...p.aliases];

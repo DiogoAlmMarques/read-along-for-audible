@@ -15,8 +15,8 @@ It works in Brave and other Chromium browsers (version 116 or later).
 - Playback speed control
 - Finds the ebooks in the folders you choose, with covers and search
 - Remembers your page and sync offset for each book
-- **Recap**: a "previously on" up to your page, without spoilers (optional, uses Google Gemini)
-- **Characters**: who's who up to your page; right-click a name in the text to see who it is (optional, uses Google Gemini)
+- **Recap**: a "previously on" up to your page, without spoilers (optional, uses Claude or ChatGPT)
+- **Characters**: who's who up to your page; right-click a name in the text to see who it is (optional, uses Claude or ChatGPT)
 
 You need your own DRM-free `.epub` and audiobook file. No books, audio or timings are included.
 
@@ -48,12 +48,12 @@ Then open the book in the reader, press play in Audible, and it follows. If the 
 
 ## Recap and Characters
 
-Both are optional and need your own Google Gemini key. [Get a key from Google](https://aistudio.google.com/apikey), then paste it in the reader's Settings.
+Both are optional and need your own API key for Claude or ChatGPT. Get a [Claude key](https://platform.claude.com/settings/keys) or a [ChatGPT key](https://platform.openai.com/api-keys), then paste it in the reader's Settings. A Claude or ChatGPT subscription doesn't include one: API credit is bought separately, and the reader uses each company's small, cheap model.
 
 - **Recap** gets you back into the story. It is saved for each book, and the reader offers one when you come back after a week.
 - **Characters** lists the people you have met so far. Right-click a name in the book to see who it is.
 
-Gemini only gets the text before your place in the book, so neither one can see what comes next. After the first time, an update sends only what you have read since, along with the earlier recap or list. They are written by AI, so a detail can be wrong now and then.
+The AI only gets the text before your place in the book, so neither one can see what comes next. After the first time, an update sends only what you have read since, along with the earlier recap or list. They are written by AI, so a detail can be wrong now and then.
 
 ## Good to know
 
@@ -63,7 +63,7 @@ Gemini only gets the text before your place in the book, so neither one can see 
 
 ## Privacy
 
-The extension collects nothing. It only goes online when you ask for a recap or a character list. Then the book's title and the text up to your place go to Google Gemini with your own key. With a free key, Google may use that text to improve its products. Your key stays in the extension's storage in your browser and is sent only to Google. If you never use Recap or Characters, nothing is sent.
+The extension collects nothing. It only goes online when you ask for a recap or a character list. Then the book's title and the text up to your place go to Anthropic (Claude) or OpenAI (ChatGPT), whichever your key is for. Your key stays in the extension's storage in your browser and is sent only to that company. If you never use Recap or Characters, nothing is sent.
 
 On Audible's player page it reads the playback position, speed and chapter label, and presses play, pause, jump and speed. It doesn't read your account or save any audio.
 

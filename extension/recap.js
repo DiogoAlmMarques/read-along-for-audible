@@ -1,35 +1,70 @@
-// Recap and Characters: spoiler-free help written by Google Gemini with the reader's own key.
+// Recap and Characters: spoiler-free help written by Claude or ChatGPT with the reader's own API key.
 // Only the text before the reader's place is sent, and only when one of them is asked for.
-const API = 'https://generativelanguage.googleapis.com/v1beta/';
 
-async function call(path, key, body) {
+// Both use the company's small, cheap model with room for a whole novel. The newest one is looked up
+// each time, so this keeps working when models change. A larger model is the fallback.
+const newest = (ids, family) => ids.map(id => family.exec(id)).filter(Boolean).sort((a, b) => version(b) - version(a)).map(m => m[0]).slice(0, 1);
+const version = m => +m[1].replace('-', '.');
+export const SERVICES = {
+  claude: {
+    name: 'Claude',
+    api: 'https://api.anthropic.com/v1/',
+    headers: key => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }),
+    list: 'models?limit=1000',
+    pick: ids => [...newest(ids, /^claude-haiku-(\d+(?:-\d)?)(?:-\d{8})?$/), ...newest(ids, /^claude-sonnet-(\d+(?:-\d)?)(?:-\d{8})?$/)],
+    ask: (model, text) => ['messages', { model, max_tokens: 16000, messages: [{ role: 'user', content: text }] }],
+    read: j => ({ text: (j.content || []).filter(c => c.type === 'text').map(c => c.text).join(''), why: j.stop_reason }),
+  },
+  chatgpt: {
+    name: 'ChatGPT',
+    api: 'https://api.openai.com/v1/',
+    headers: key => ({ authorization: 'Bearer ' + key }),
+    list: 'models',
+    pick: ids => [...newest(ids, /^gpt-(\d+(?:\.\d+)?)-luna$/), ...newest(ids, /^gpt-(\d+(?:\.\d+)?)-terra$/), ...newest(ids, /^gpt-(\d+(?:\.\d+)?)-mini$/)].slice(0, 2),
+    ask: (model, text, json) => ['responses', { model, input: text, store: false, ...(json && { text: { format: { type: 'json_object' } } }) }],
+    read: j => ({ text: (j.output || []).filter(o => o.type === 'message').flatMap(o => o.content || []).filter(c => c.type === 'output_text').map(c => c.text).join(''),
+      why: j.incomplete_details?.reason }),
+  },
+};
+export const serviceOf = key => /^sk-ant-/.test(key) ? SERVICES.claude : /^sk-/.test(key) ? SERVICES.chatgpt : null;
+
+async function call(service, key, path, body) {
   let r;
   try {
-    r = await fetch(API + path, {
+    r = await fetch(service.api + path, {
       method: body ? 'POST' : 'GET',
-      headers: { 'x-goog-api-key': key, ...(body && { 'content-type': 'application/json' }) },
+      headers: { ...service.headers(key), ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body),
     });
-  } catch { throw new Error('Could not reach Google Gemini. Check your internet connection.'); }
+  } catch { throw new Error(`Could not reach ${service.name}. Check your internet connection.`); }
   const j = await r.json().catch(() => ({}));
   if (r.ok) return j;
-  const said = j.error?.message || '';
-  const e = new Error(/api key|API_KEY/i.test(said) || r.status === 401 ? 'Google did not accept that Gemini key. Check it in Settings.'
-    : r.status === 429 ? 'Your Gemini key has reached its limit for now. Wait a minute and try again.'
-    : `Google Gemini answered with an error (${r.status}). ${said}`);
-  e.status = r.status;
+  const said = j.error?.message || '', noCredit = /credit balance|insufficient_quota|exceeded your current quota|billing/i.test(`${j.error?.code} ${j.error?.type} ${said}`);
+  const e = new Error(noCredit ? `This ${service.name} key has no credit. API credit is bought separately from a ${service.name} subscription.`
+    : r.status === 401 ? `${service.name} did not accept that key. Check it in Settings.`
+    : r.status === 429 ? `Your ${service.name} key has reached its limit for now. Wait a minute and try again.`
+    : `${service.name} answered with an error (${r.status}). ${said}`);
+  e.tryNext = !noCredit && [403, 404, 429, 500, 503, 529].includes(r.status);
   throw e;
 }
 
-// Newest ordinary Flash model first, then the lighter one, so this keeps working when models change.
-export function rankModels(models) {
-  const list = [];
+async function askAI(key, ask, json) {
+  const service = serviceOf(key);
+  if (!service) throw new Error('That is not a Claude or ChatGPT API key. They start with sk-ant- or sk-. Check it in Settings.');
+  const models = service.pick(((await call(service, key, service.list)).data || []).map(m => m.id));
+  if (!models.length) throw new Error(`This key cannot use a suitable ${service.name} model.`);
+  let last;
   for (const m of models) {
-    const v = /^models\/gemini-(\d+(?:\.\d+)?)-flash(-lite)?$/.exec(m.name);
-    if (v && (m.supportedGenerationMethods || []).includes('generateContent')) list.push({ name: m.name, v: +v[1], lite: !!v[2] });
+    try {
+      const { text, why } = service.read(await call(service, key, ...service.ask(m, ask, json)));
+      if (text.trim()) return text.trim();
+      last = new Error(`${service.name} gave no answer for this part of the book` + (why ? ` (${why}).` : '.'));
+    } catch (e) {
+      last = e;
+      if (!e.tryNext) throw e;
+    }
   }
-  const best = lite => list.filter(m => m.lite === lite).sort((a, b) => b.v - a.v).map(m => m.name);
-  return [...best(false).slice(0, 2), ...best(true).slice(0, 1)];
+  throw last;
 }
 
 const RULES = `Rules:
@@ -41,29 +76,9 @@ const RULES = `Rules:
 - Match the tone of the book. Use short paragraphs under small headings, **bold** for key names, and no more than about 350 words.
 - Write in the language of the text. Give only the recap, with no introduction about yourself.`;
 
-async function askGemini(key, ask, config) {
-  const models = rankModels((await call('models?pageSize=1000', key)).models || []);
-  if (!models.length) throw new Error('No suitable Gemini model is available for this key.');
-  let last;
-  for (const m of models) {
-    try {
-      const j = await call(m + ':generateContent', key, { contents: [{ role: 'user', parts: [{ text: ask }] }], ...(config && { generationConfig: config }) });
-      const c = j.candidates?.[0];
-      const out = (c?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
-      if (out) return out;
-      const why = c?.finishReason || j.promptFeedback?.blockReason;
-      last = new Error('Gemini gave no answer for this part of the book' + (why ? ` (${why}).` : '.'));
-    } catch (e) {
-      last = e;
-      if (![403, 404, 429, 500, 503].includes(e.status)) throw e;
-    }
-  }
-  throw last;
-}
-
 export function writeRecap({ key, title, percent, days, text, previous }) {
   const away = days >= 1 ? ` I last read it ${Math.round(days)} day${Math.round(days) === 1 ? '' : 's'} ago.` : '';
-  return askGemini(key, previous
+  return askAI(key, previous
     ? `I am reading "${title}" and am now ${percent}% of the way through.${away} Below are the recap you wrote earlier and the text I have read since. Write a fresh "previously on" recap for where I am now: shorten the older events, and give the new part the detail.\n\n${RULES}\n\n<earlier_recap>\n${previous}\n</earlier_recap>\n\n<text_since>\n${text}\n</text_since>`
     : `I am reading "${title}" and am ${percent}% of the way through.${away} Below is everything I have read so far. Write a "previously on" recap that gets me back into it.\n\n${RULES}\n\n<text_so_far>\n${text}\n</text_so_far>`);
 }
@@ -78,10 +93,10 @@ const CAST_RULES = `Rules:
 Answer with JSON only, in this shape: {"people":[{"name":"","aliases":[""],"role":"","about":""}]}`;
 
 export async function writeCast({ key, title, percent, text, previous }) {
-  const out = await askGemini(key, previous
+  const out = await askAI(key, previous
     ? `I am reading "${title}" and am now ${percent}% of the way through. Below are the character list you made earlier and the text I have read since. Give the complete list again for where I am now: keep everyone who still matters, correct what has changed and add who is new.\n\n${CAST_RULES}\n\n<earlier_list>\n${JSON.stringify({ people: previous })}\n</earlier_list>\n\n<text_since>\n${text}\n</text_since>`
     : `I am reading "${title}" and am ${percent}% of the way through. Below is everything I have read so far. List the characters, so that I can look up who someone is.\n\n${CAST_RULES}\n\n<text_so_far>\n${text}\n</text_so_far>`,
-  { responseMimeType: 'application/json' });
+  true);
   let people = null;
   try {
     const j = JSON.parse(out.slice(out.search(/[[{]/), Math.max(out.lastIndexOf('}'), out.lastIndexOf(']')) + 1));
@@ -90,7 +105,7 @@ export async function writeCast({ key, title, percent, text, previous }) {
   const str = v => typeof v === 'string' ? v.trim() : '';
   people = (Array.isArray(people) ? people : []).map(p => ({ name: str(p?.name), role: str(p?.role), about: str(p?.about),
     aliases: (Array.isArray(p?.aliases) ? p.aliases : []).map(str).filter(Boolean) })).filter(p => p.name);
-  if (!people.length) throw new Error('Gemini sent a character list that could not be read. Try again.');
+  if (!people.length) throw new Error('The character list came back unreadable. Try again.');
   return people;
 }
 
