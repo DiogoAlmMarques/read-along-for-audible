@@ -2,6 +2,10 @@
 extension/timings/
 extension/folders.json
 tools/cache/
+tools/host.json
+tools/host.bat
+tools/host.sh
+tools/read_along_for_audible.json
 
 venv/
 .venv/

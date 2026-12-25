@@ -14,6 +14,7 @@ It works in Brave and other Chromium browsers (version 116 or later).
 - Page turning with the mouse wheel, the arrow keys or a click beside the page
 - Playback speed control
 - Finds the ebooks in the folders you choose, with covers and search
+- Makes any of your books follow its audiobook at the press of a button, with a progress bar
 - Remembers your page and sync offset for each book
 - **Recap**: a "previously on" up to your page, without spoilers (optional, uses Claude or ChatGPT)
 - **Characters**: who's who up to your page; right-click a name in the text to see who it is (optional, uses Claude or ChatGPT)
@@ -30,21 +31,25 @@ You need your own DRM-free `.epub` and audiobook file. No books, audio or timing
 
 ## Make a book follow the audio
 
-An ebook doesn't say when each sentence is spoken, so this has to be worked out once per book from an audiobook file. You need Python 3.10 or later. An NVIDIA graphics card makes it much faster.
+An ebook doesn't say when each sentence is spoken, so your computer listens to the audiobook file once and works it out. The reader has a button for it.
+
+**Set it up once (Windows):** install [Python](https://www.python.org/downloads/) 3.10 or later, then double-click `setup.bat` in the `tools` folder. It downloads about 1.5 GB and lets the extension start the helper.
+
+**Then, for each book:**
+
+1. Open the book from **Books** and press **Make it follow the audio**.
+2. Check that the right audiobook is chosen and press **Start**. A bar shows how far it is and how long is left.
+3. Keep reading or close the reader if you like. When it's done, the book follows.
+
+The first book also downloads a speech recognition model of about 1.6 GB. An 11.5 hour audiobook took about 6 minutes on a recent NVIDIA card. Without one it works too, but takes much longer. You can stop and carry on later.
+
+At the end the reader tells you how much of the narration it found in your ebook. If that is low, the two are probably different editions. If the highlight runs early or late, use **Line up** in Settings.
+
+On macOS or Linux, run `python3 setup.py` in the `tools` folder instead (not tested yet). To disconnect the helper, run `python setup.py --remove`. You can also make timings without the button:
 
 ```
-cd tools
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
 python make_timings.py "BOOK.epub" "AUDIOBOOK.m4b"
 ```
-
-On macOS or Linux, activate with `source venv/bin/activate`. The first run downloads a speech recognition model of about 1.6 GB. A 13.5 hour book took about 7 minutes on a recent NVIDIA card.
-
-The report at the end shows how much of the text was matched. If it is low, the ebook and audiobook are probably different editions.
-
-Then open the book in the reader, press play in Audible, and it follows. If the highlight runs early or late, use **Line up** in Settings.
 
 ## Recap and Characters
 
@@ -66,6 +71,8 @@ The AI only gets the text before your place in the book, so neither one can see 
 The extension collects nothing. It only goes online when you ask for a recap or a character list. Then the book's title and the text up to your place go to Anthropic (Claude) or OpenAI (ChatGPT), whichever your key is for. Your key stays in the extension's storage in your browser and is sent only to that company. If you never use Recap or Characters, nothing is sent.
 
 On Audible's player page it reads the playback position, speed and chapter label, and presses play, pause, jump and speed. It doesn't read your account or save any audio.
+
+The helper runs only when you ask for timings. It works on your computer, sends nothing anywhere apart from downloading the speech model, and only this extension can start it.
 
 The browser's file permission covers your whole computer. The extension only reads the book folders you choose and the audiobooks you made timings for.
 

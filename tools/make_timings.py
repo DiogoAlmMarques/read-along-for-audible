@@ -5,7 +5,7 @@
 Both files are only read. The result goes into ../extension/timings.
 An interrupted run carries on where it stopped.
 """
-import argparse, glob, hashlib, json, os, sys, time
+import argparse, glob, hashlib, json, os, sys, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 for d in glob.glob(os.path.join(sys.prefix, "Lib", "site-packages", "nvidia", "*", "bin")):
@@ -16,6 +16,22 @@ import numpy as np
 import align
 
 SR, PIECE, PAD = 16000, 1800.0, 15.0
+progress_file, state = None, {}
+
+
+def progress(stage, **more):
+    """Leaves a small status file for the reader to show."""
+    if not progress_file:
+        return
+    state.update(more, stage=stage, pid=os.getpid(), at=time.time())
+    for _ in range(20):
+        try:
+            with open(progress_file + ".new", "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            os.replace(progress_file + ".new", progress_file)
+            return
+        except PermissionError:     # being read right now
+            time.sleep(0.02)
 
 
 def load(src, start, end):
@@ -38,18 +54,28 @@ def load(src, start, end):
 
 
 def transcribe(src, total, cache, args):
-    n, model, t0 = int(np.ceil(total / PIECE)), None, time.time()
+    n, model, t0, heard0, told = int(np.ceil(total / PIECE)), None, time.time(), 0.0, 0.0
     for i in range(n):
         path = os.path.join(cache, f"{i:03d}.jsonl")
         if os.path.exists(path):
             continue
         if model is None:
+            progress("model", done=i * PIECE, total=total)
             from faster_whisper import BatchedInferencePipeline, WhisperModel
             model = BatchedInferencePipeline(WhisperModel(args.model, device=args.device, compute_type="default"))
+            t0, heard0 = time.time(), i * PIECE
+            progress("listening", done=heard0, total=total)
         a, b = i * PIECE, min(total, (i + 1) * PIECE)
         audio, first = load(src, max(0, a - PAD), min(total, b + PAD))
         segs, _ = model.transcribe(audio, language=args.language, batch_size=args.batch, word_timestamps=True, beam_size=1)
-        rows = [[round(w.start + first, 3), round(w.end + first, 3), w.word.strip()] for s in segs for w in s.words]
+        rows = []
+        for s in segs:
+            rows += [[round(w.start + first, 3), round(w.end + first, 3), w.word.strip()] for w in s.words]
+            if progress_file and time.time() - told > 0.5:
+                told, done = time.time(), min(b, max(a, s.end + first))
+                rate = (done - heard0) / max(0.1, told - t0)
+                left = (total - done) / rate if done - heard0 > 300 else None
+                progress("listening", done=done, total=total, left=left)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows if a <= (r[0] + r[1]) / 2 < b)
         os.replace(path + ".tmp", path)
@@ -71,7 +97,11 @@ def main():
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     ap.add_argument("--batch", type=int, default=16, help="lower this if the graphics card runs out of memory")
     ap.add_argument("--language", default="en")
+    ap.add_argument("--progress", help="status file, used by the reader's button")
     args = ap.parse_args()
+    global progress_file
+    progress_file = args.progress
+    progress("starting", epub=args.epub, audio=args.audio, started=time.time())
 
     toks, sents, docs = align.load_book(args.epub)
     audio = os.path.abspath(args.audio)
@@ -87,6 +117,7 @@ def main():
     words = transcribe(audio, total, cache, args)
     if not words:
         sys.exit("No speech was found in that audio file.")
+    progress("matching", done=total, total=total, left=None)
     out, st = align.build(toks, sents, words)
     align.report(toks, sents, docs, out, st, total)
 
@@ -102,8 +133,22 @@ def main():
     books.append(dict(wordCount=len(toks), epub=os.path.basename(args.epub), audio=audio.replace(os.sep, "/")))
     with open(index, "w", encoding="utf-8") as f:
         json.dump(books, f, indent=1, ensure_ascii=False)
+    timed = sum(s["w1"] - s["w0"] for s in out)
+    progress("done", wordCount=len(toks), followed=timed / len(toks), heard=len({m for m in st["match"] if m >= 0}) / max(1, st["nB"]))
     print("\nDone. Open the book again in the reader.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (Exception, SystemExit) as e:
+        if isinstance(e, SystemExit) and e.code in (None, 0):
+            raise
+        text = str(e)
+        if "out of memory" in text.lower():
+            text = "The graphics card ran out of memory. Close games or other heavy programs and try again; it carries on where it stopped."
+        progress("error", message=text or type(e).__name__)
+        if isinstance(e, SystemExit):
+            raise
+        traceback.print_exc()
+        sys.exit(1)

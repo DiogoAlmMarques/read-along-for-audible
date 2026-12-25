@@ -11,6 +11,7 @@
 <header id="bar">
   <span id="title">Read-along</span>
   <span id="status" role="status"></span>
+  <button id="syncState" hidden></button>
   <select id="source" aria-label="Audio source">
     <option value="audible">Audible</option>
     <option value="local">Audio file</option>
@@ -30,7 +31,9 @@
   <label>Audible offset, in seconds <input id="offset" type="number" step="0.5"></label>
   <button id="lineUp">Line up: click the line you hear</button>
   <label>Book folders, one per line <textarea id="folders" rows="3" spellcheck="false" placeholder="D:/Books"></textarea></label>
+  <label>Audiobook folders, one per line <textarea id="audioFolders" rows="2" spellcheck="false" placeholder="D:/Audiobooks"></textarea></label>
   <label>Claude or ChatGPT key, for Recap and Characters <input id="aiKey1" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key"></label>
+  <button id="syncOpen">Make this book follow the audio</button>
   <button id="changeBook">Open another ebook</button>
 </section>
 
@@ -78,6 +81,33 @@
 </section>
 
 <button id="back" hidden>Back to current line</button>
+
+<section id="sync" role="dialog" aria-labelledby="syncTitle" hidden>
+  <div id="syncCard">
+    <h2 id="syncTitle">Make it follow the audio</h2>
+    <p id="syncNote" role="status"></p>
+    <div id="syncPick">
+      <p>Your PC listens to the audiobook once to learn when each sentence is spoken. It usually takes 5 to 15 minutes with an NVIDIA graphics card, and much longer without one. Nothing leaves your computer.</p>
+      <label>Audiobook <select id="syncAudio"></select></label>
+      <p id="syncWarn" hidden></p>
+    </div>
+    <div id="syncSetup" hidden>
+      <p>This needs a small helper on your PC, set up once:</p>
+      <ol><li>Open the <b>tools</b> folder next to the extension's folder.</li><li>Double-click <b>setup.bat</b> and wait until it says Done.</li><li>Come back and press Try again.</li></ol>
+      <p>If it still doesn't connect, run <code>setup.bat --id <span id="syncId"></span></code></p>
+    </div>
+    <div id="syncRun" hidden>
+      <progress id="syncBar" max="1"></progress>
+      <p id="syncStep"></p>
+      <p>You can close this and keep reading. It carries on even if you close the reader.</p>
+    </div>
+    <div id="syncButtons">
+      <button id="syncGo">Start</button>
+      <button id="syncCancel" hidden>Stop</button>
+      <button id="syncClose">Back to the book</button>
+    </div>
+  </div>
+</section>
 
 <div id="who" role="dialog" aria-label="Who is this?" hidden></div>
 

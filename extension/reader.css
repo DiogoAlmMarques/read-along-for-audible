@@ -105,11 +105,11 @@ body.empty #welcome { display: grid; }
 .name { display: block; margin-top: 8px; font-size: 15px; }
 .by { display: block; color: var(--soft); }
 .sync { display: inline-block; margin-top: 5px; background: var(--mark); border-radius: 4px; padding: 1px 7px; font-size: 13px; }
-#recap { position: fixed; inset: 0; z-index: 6; overflow-y: auto; background: var(--desk); padding: 5vh 16px; }
-#recapCard { max-width: 680px; margin: 0 auto; background: var(--paper); border-radius: 4px; padding: 44px clamp(20px, 6vw, 60px) 36px; box-shadow: 0 1px 10px rgb(80 60 30 / .16); }
-.dark #recapCard { box-shadow: none; }
-#recapCard h2 { font: 400 28px/1.25 Georgia, serif; margin: 0; }
-#recapNote { color: var(--soft); font-size: 15px; margin: 6px 0 22px; }
+#recap, #sync { position: fixed; inset: 0; z-index: 6; overflow-y: auto; background: var(--desk); padding: 5vh 16px; }
+#recapCard, #syncCard { max-width: 680px; margin: 0 auto; background: var(--paper); border-radius: 4px; padding: 44px clamp(20px, 6vw, 60px) 36px; box-shadow: 0 1px 10px rgb(80 60 30 / .16); }
+.dark #recapCard, #syncCard { box-shadow: none; }
+#recapCard h2, #syncCard h2 { font: 400 28px/1.25 Georgia, serif; margin: 0; }
+#recapNote, #syncNote { color: var(--soft); font-size: 15px; margin: 6px 0 22px; }
 #recapText { font: 19px/1.6 Bookerly, Literata, Georgia, "Palatino Linotype", serif; }
 #recapText h3 { font: 600 19px/1.4 Georgia, serif; margin: 24px 0 6px; }
 #recapText p, #recapText ul { margin: 0 0 14px; }
@@ -127,11 +127,25 @@ body.empty #welcome { display: grid; }
 #recapKey { font-size: 16px; line-height: 1.5; }
 #recapKey label { display: grid; gap: 5px; margin: 16px 0 10px; }
 #recapKey a { color: inherit; }
-#recapButtons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
-#recapButtons button { font-size: 15px; padding: 8px 16px; }
+#recapButtons, #syncButtons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+#recapButtons button, #syncButtons button { font-size: 15px; padding: 8px 16px; }
 button:disabled { opacity: .5; cursor: default; }
 #away { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 12px; background: var(--paper);
   border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 15px; box-shadow: 0 2px 8px rgb(60 40 10 / .2); }
+#syncCard { font-size: 16px; line-height: 1.5; }
+#syncCard label { display: grid; gap: 5px; margin: 16px 0 10px; }
+#syncCard select { font-size: 16px; padding: 7px 10px; width: 100%; }
+#syncWarn { background: color-mix(in srgb, var(--mark) 45%, transparent); border-radius: 6px; padding: 10px 14px; }
+#syncBar { width: 100%; height: 12px; appearance: none; border: 0; border-radius: 6px; overflow: hidden; background: var(--line); }
+#syncBar::-webkit-progress-bar { background: var(--line); }
+#syncBar::-webkit-progress-value { background: #b8802f; transition: width .5s; }
+#syncBar { animation: waiting 1.4s ease-in-out infinite alternate; }
+@keyframes waiting { from { opacity: .55; } to { opacity: 1; } }
+#syncStep { font-size: 17px; font-variant-numeric: tabular-nums; }
+#syncCard code { overflow-wrap: anywhere; }
+#notice button { margin-left: 12px; }
+#status button { border: 0; padding: 2px 6px; color: inherit; text-decoration: underline; }
 body.drop { outline: 3px dashed #a86f1f; outline-offset: -10px; }
 @media (max-width: 640px) { #title { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { #syncBar { animation: none; } }

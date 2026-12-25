@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Read Along for Audible",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Paper-look ebook reader that follows the book playing in Audible's web player.",
   "minimum_chrome_version": "116",
   "permissions": [
-    "scripting"
+    "scripting",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://www.audible.com/*",

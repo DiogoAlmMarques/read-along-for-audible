@@ -74,3 +74,22 @@ export async function findBooks(folders) {
   }
   return [...best.values()];
 }
+
+// Audiobooks that are one file each.
+export async function findAudio(folders) {
+  const out = [];
+  async function scan(dir, depth) {
+    const items = await list(dir), files = items.filter(i => !i.dir && /\.(m4b|m4a|mp3)$/i.test(i.name));
+    const parts = files.filter(f => /\.mp3$/i.test(f.name)).length;
+    for (const f of files) if (parts < 2 || !/\.mp3$/i.test(f.name)) out.push({ path: f.path, title: f.name.replace(/\.[^.]+$/, '') });
+    if (depth < 3) await Promise.all(items.filter(i => i.dir && !i.name.startsWith('.')).map(i => scan(i.path, depth + 1)));
+  }
+  await Promise.all(folders.map(f => scan(f, 0)));
+  return out.sort((a, b) => a.title.localeCompare(b.title));
+}
+const wordsOf = s => new Set(s.toLowerCase().replace(/['\u2019]s\b/g, '').split(/[^\p{L}\p{N}]+/u).filter(w => w && !/^(the|a|an|of|and|book|by)$/.test(w)));
+// How well an audiobook's title fits a book; the file's own name counts double.
+export function fit(audioTitle, bookPath, bookTitle) {
+  const a = wordsOf(audioTitle), share = s => { const b = wordsOf(s); return [...a].filter(w => b.has(w)).length / Math.max(1, a.size); };
+  return 2 * share(bookPath.split('/').pop()) + share(bookTitle);
+}

@@ -1,5 +1,5 @@
 import { Epub } from './epub.js';
-import { findBooks, readFile, fileUrl, cleanFolders } from './library.js';
+import { findBooks, findAudio, fit, readFile, fileUrl, cleanFolders } from './library.js';
 import { writeRecap, writeCast, showText } from './recap.js';
 
 const $ = id => document.getElementById(id);
@@ -83,18 +83,20 @@ async function getJson(p) {
 }
 
 // ---------- opening a book ----------
-async function openBook(file, remember) {
+async function openBook(file, remember, path = '') {
   notice('');
   $('status').textContent = 'Opening…';
   try {
     const b = await Epub.open(file);
     b.key = b.wordCount + ' ' + b.title;
+    b.path = path || (remember ? '' : await idb('readonly', s => s.get('path')).catch(() => '') || '');
     timings = await getJson(`timings/${b.wordCount}.json`);
     book = b;
     opts.offset = +localStorage.getItem('offset:' + b.key) || 0;
     $('offset').value = opts.offset;
     if (remember) {
       await idb('readwrite', s => s.put(file, 'epub'));
+      await idb('readwrite', s => s.put(path, 'path'));
     }
   } catch (e) {
     $('status').textContent = '';
@@ -108,10 +110,17 @@ async function openBook(file, remember) {
   content.lang = book.lang;
   sents = [];
   if (timings) sents = timings.sentences;
-  else notice('You can read this book, but it does not follow the audio yet: its timings have not been made.');
+  else {
+    notice('You can read this book, but it does not follow the audio yet: its timings have not been made.');
+    const go = document.createElement('button');
+    go.id = 'noticeSync';
+    go.textContent = 'Make it follow the audio';
+    go.onclick = openSync;
+    $('notice').append(go);
+  }
   current = -1;
   $('mark').style.display = 'none';
-  $('recap').hidden = true;
+  $('recap').hidden = $('sync').hidden = true;
   closeWho();
   const readAt = +localStorage.getItem('read:' + book.key) || 0;
   daysAway = readAt ? (Date.now() - readAt) / 864e5 : 0;
@@ -386,7 +395,7 @@ $('stage').addEventListener('click', e => {
 // Mouse wheel or touchpad: one page per notch or swipe.
 let wheelSum = 0, wheelAt = 0, turnedAt = 0;
 addEventListener('wheel', e => {
-  if (e.ctrlKey || !book || !$('library').hidden || !$('recap').hidden || e.target.closest?.('#settings, select')) return;
+  if (e.ctrlKey || !book || !$('library').hidden || !$('recap').hidden || !$('sync').hidden || e.target.closest?.('#settings, select')) return;
   e.preventDefault();
   const now = Date.now(), d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode ? 40 : 1);
   if (now - wheelAt > 250 || d * wheelSum < 0) wheelSum = 0;
@@ -412,6 +421,7 @@ $('track').onclick = e => {
 };
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('who').hidden) { closeWho(); return; }
+  if (!$('sync').hidden) { if (e.key === 'Escape') $('sync').hidden = true; return; }
   if (!$('recap').hidden) { if (e.key === 'Escape') $('recap').hidden = true; return; }
   if (!$('library').hidden) { if (e.key === 'Escape' && book) $('library').hidden = true; return; }
   if (e.key === 'Escape') { $('settings').hidden = true; if (liningUp) { liningUp = false; notice(''); } return; }
@@ -643,12 +653,145 @@ content.addEventListener('contextmenu', e => {
 });
 addEventListener('pointerdown', e => { if (!e.target.closest?.('#who')) closeWho(); }, true);
 
-// ---------- library ----------
-let shelf = null, folders = [];
-async function loadFolders() {
-  folders = JSON.parse(localStorage.getItem('folders') || 'null') || await getJson('folders.json') || [];
-  $('folders').value = folders.join('\n');
+// ---------- making timings ----------
+// The work is done by tools/make_timings.py on this computer, started through the helper that setup.bat connects.
+let port = null, job = { stage: 'none' }, helper = '', audioLength = 0;
+const FINAL = ['none', 'done', 'error', 'cancelled'];
+const running = () => !FINAL.includes(job.stage);
+const samePath = (a, b) => (a || '').replace(/\\/g, '/').toLowerCase() === (b || '').replace(/\\/g, '/').toLowerCase();
+function order(o) {
+  if (!port) {
+    try { port = rt.connectNative('read_along_for_audible'); } catch { helper = 'missing'; drawSync(); return; }
+    port.onMessage.addListener(s => {
+      helper = 'ok';
+      const was = job;
+      job = s;
+      localStorage.setItem('syncing', running() ? '1' : '');
+      if (s.stage === 'done' && was.stage !== 'done' && was.stage !== 'none') finished(s);
+      drawSync();
+    });
+    port.onDisconnect.addListener(() => {
+      const why = rt.lastError?.message || '';
+      port = null;
+      if (helper !== 'ok' || /not found|forbidden/i.test(why)) helper = 'missing';
+      drawSync();
+    });
+  }
+  port.postMessage(o);
 }
+setInterval(() => { if (port && running()) order({ order: 'status' }); }, 1000);
+
+const clock = s => { const m = Math.round(s / 60), h = Math.floor(m / 60); return h ? `${h} h ${m % 60} min` : `${m} min`; };
+function jobText() {
+  const { stage, done = 0, total = 0, left } = job;
+  if (stage === 'model') return 'Loading speech recognition. The first time it downloads 1.6 GB.';
+  if (stage === 'listening') return `Listening: ${clock(done)} of ${clock(total)}` + (left > 0 ? `. About ${left < 60 ? 'a minute' : clock(left)} left` : '');
+  return stage === 'matching' ? 'Matching the words to the book' : 'Starting';
+}
+const jobShare = () => job.stage === 'matching' ? 0.99 : job.stage === 'listening' ? 0.98 * job.done / job.total : null;
+function drawSync() {
+  const on = running(), missing = helper === 'missing', here = book && samePath(job.epub, book.path);
+  $('syncState').hidden = !on;
+  if (on) $('syncState').textContent = `Making timings${jobShare() === null ? '' : ` ${Math.floor(jobShare() * 100)}%`}`;
+  if ($('sync').hidden) return;
+  $('syncSetup').hidden = !missing;
+  $('syncId').textContent = rt?.id || '';
+  $('syncRun').hidden = !on;
+  $('syncPick').hidden = on || missing || !book?.path;
+  $('syncCancel').hidden = !on;
+  $('syncGo').hidden = on || !book?.path;
+  $('syncGo').textContent = missing ? 'Try again' : here && ['error', 'cancelled'].includes(job.stage) ? 'Carry on' : sents.length ? 'Make them again' : 'Start';
+  $('syncGo').disabled = !missing && !$('syncAudio').value;
+  if (on) {
+    const share = jobShare();
+    if (share === null) $('syncBar').removeAttribute('value'); else $('syncBar').value = share;
+    $('syncStep').textContent = jobText();
+  }
+  $('syncNote').textContent = !book?.path ? 'Open this book from Books first, so the reader knows where its file is.'
+    : on ? (here ? book.title : 'Working on ' + (job.epub || '').split(/[\\/]/).pop().replace(/\.epub$/i, '') + '. One book at a time.')
+    : here && job.stage === 'error' ? job.message : here && job.stage === 'cancelled' ? 'Stopped. What was already heard is kept.'
+    : here && job.stage === 'done' && sents.length ? resultText(job) : book.title;
+}
+function resultText(s) {
+  const heard = Math.round(s.heard * 100), follows = Math.round(s.followed * 100);
+  return `Done. ${heard}% of the narration was found in this ebook, and ${follows}% of the ebook follows the audio.` +
+    (heard < 80 ? ' The two are probably different versions, so expect gaps.' : follows < 80 ? ' The rest of the ebook is not in this audiobook.' : '');
+}
+async function finished(s) {
+  synced = await getJson('timings/index.json') || synced;
+  if (!book || book.wordCount !== s.wordCount) { notice('The timings for your other book are ready.'); return; }
+  timings = await getJson(`timings/${book.wordCount}.json`);
+  sents = timings?.sentences || [];
+  current = -1;
+  const at = doc, f = page / pages;
+  doc = -1; // drawn again, now with sentences
+  await show(at, n => Math.floor(f * n + 0.001));
+  setFollowing(true);
+  autoAudio();
+  tick();
+  notice(resultText(s));
+  drawSync();
+}
+// A narrator reads about 9,700 words an hour, so very different lengths mean different versions.
+function checkLength() {
+  const words = audioLength / 3600 * 9700, ratio = words ? book.wordCount / words : 1;
+  $('syncWarn').hidden = ratio < 1.5 && ratio > 0.6;
+  $('syncWarn').textContent = ratio >= 1.5 ? `This ebook is much longer than the audiobook (about ${Math.round(book.wordCount / 1000)},000 words against ${Math.round(words / 1000)},000). It may hold more than this one book, or be a different version. It can still work for the part that is read aloud.`
+    : 'This ebook is much shorter than the audiobook, so parts of the narration will be missing from it.';
+}
+$('syncAudio').onchange = () => {
+  audioLength = 0;
+  $('syncWarn').hidden = true;
+  const path = $('syncAudio').value;
+  if (path) {
+    const a = new Audio();
+    a.preload = 'metadata';
+    a.onloadedmetadata = () => { if ($('syncAudio').value === path) { audioLength = a.duration; checkLength(); } a.removeAttribute('src'); a.load(); };
+    a.src = fileUrl(path);
+  }
+  drawSync();
+};
+async function openSync() {
+  if (!book) return;
+  notice('');
+  $('settings').hidden = $('recap').hidden = $('away').hidden = true;
+  $('sync').hidden = false;
+  const pick = $('syncAudio'), b = book;
+  pick.replaceChildren(new Option('Looking for your audiobooks', ''));
+  order({ order: 'status' });
+  drawSync();
+  if (!b.path && folders.length) b.path = (await findBooks(folders)).find(x => x.title === b.title)?.path || '';
+  const found = await findAudio(audioFolders);
+  if (book !== b) return;
+  const known = synced.find(s => s.wordCount === b.wordCount)?.audio;
+  const best = found.map(a => ({ ...a, n: known && samePath(known, a.path) ? 9 : fit(a.title, b.path, b.title) })).sort((x, y) => y.n - x.n)[0];
+  pick.replaceChildren(new Option(found.length ? 'Choose the audiobook' : 'None found: add your audiobook folder in Settings', ''), ...found.map(a => new Option(a.title, a.path)));
+  if (best?.n >= 1.5) pick.value = best.path;
+  pick.onchange();
+}
+$('syncOpen').onclick = openSync;
+$('syncState').onclick = openSync;
+$('syncClose').onclick = () => { $('sync').hidden = true; };
+$('syncCancel').onclick = () => order({ order: 'cancel' });
+$('syncGo').onclick = () => {
+  if (helper === 'missing') { helper = ''; order({ order: 'status' }); drawSync(); return; }
+  order({ order: 'start', epub: book.path, audio: $('syncAudio').value });
+};
+
+// ---------- library ----------
+let shelf = null, folders = [], audioFolders = [];
+async function loadFolders() {
+  const own = await getJson('folders.json') || {};
+  folders = JSON.parse(localStorage.getItem('folders') || 'null') || own.books || [];
+  audioFolders = JSON.parse(localStorage.getItem('audioFolders') || 'null') || own.audio || [];
+  $('folders').value = folders.join('\n');
+  $('audioFolders').value = audioFolders.join('\n');
+}
+$('audioFolders').onchange = () => {
+  audioFolders = cleanFolders($('audioFolders').value);
+  $('audioFolders').value = audioFolders.join('\n');
+  localStorage.setItem('audioFolders', JSON.stringify(audioFolders));
+};
 $('folders').onchange = () => {
   folders = cleanFolders($('folders').value);
   $('folders').value = folders.join('\n');
@@ -677,7 +820,7 @@ function drawShelf() {
     if (b.sync) add('span', 'sync', 'Follows the audio');
     el.onclick = async () => {
       $('libNote').textContent = `Opening ${b.title}`;
-      try { await openBook(await readFile(b.path, 'blob'), true); } catch (e) { $('libNote').textContent = e.message; return; }
+      try { await openBook(await readFile(b.path, 'blob'), true, b.path); } catch (e) { $('libNote').textContent = e.message; return; }
       if (!$('library').hidden) $('libNote').textContent = $('notice').textContent || 'This ebook could not be opened.';
     };
     return el;
@@ -719,6 +862,7 @@ $('pickOther').onclick = () => $('bookFile').click();
 applyOpts();
 synced = await getJson('timings/index.json') || [];
 await loadFolders();
+if (localStorage.getItem('syncing')) order({ order: 'status' });
 const lastBook = await idb('readonly', s => s.get('epub')).catch(() => null);
 if (lastBook) await openBook(lastBook, false);
 if (!book) await openLibrary();

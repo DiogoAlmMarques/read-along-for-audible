@@ -435,6 +435,17 @@ def build(toks, sents, words):
         t1 = max(we[timed[-1]], t0)
         prev = t0
         out.append(dict(w0=a, w1=b, t0=t0, t1=t1))
+    # A few words matched far away from everything else (credits, say) would make the reader jump there.
+    groups = []
+    for s in out:
+        if groups and s["w0"] - groups[-1][-1]["w1"] < 1500:
+            groups[-1].append(s)
+        else:
+            groups.append([s])
+    far = [g for g in groups if len(groups) > 1 and sum(x["w1"] - x["w0"] for x in g) < 150]
+    if len(far) < len(groups):
+        skipped += sum(map(len, far))
+        out = [s for g in groups if g not in far for s in g]
     for s, nx in zip(out, out[1:]):
         s["t1"] = max(s["t0"], min(s["t1"], nx["t0"]))
     for s in out:
