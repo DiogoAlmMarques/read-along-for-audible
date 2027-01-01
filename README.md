@@ -14,7 +14,7 @@ It works in Brave and other Chromium browsers (version 116 or later).
 - Page turning with the mouse wheel, the arrow keys or a click beside the page
 - Playback speed and volume control
 - Finds the ebooks in the folders you choose, with covers and search
-- Makes any of your books follow its audiobook at the press of a button, with a progress bar
+- Makes any of your books follow its audiobook at the press of a button, and follows the part that is ready while the rest loads
 - Remembers your page and sync offset for each book
 - **Recap**: a "previously on" up to your page, without spoilers (optional, uses Claude, ChatGPT or Gemini)
 - **Characters**: who's who up to your page; right-click a name in the text to see who it is (optional, uses Claude, ChatGPT or Gemini)
@@ -39,7 +39,7 @@ An ebook doesn't say when each sentence is spoken, so your computer listens to t
 
 1. Open the book from **Books** and press **Make it follow the audio**.
 2. Check that the right audiobook is chosen and press **Start**. A bar shows how far it is and how long is left.
-3. Keep reading or close the reader if you like. When it's done, the book follows.
+3. Start listening. The book follows as soon as the first half hour of audio is ready, and the bar at the bottom shows how much is loaded. You can close the reader; the work carries on.
 
 The first book also downloads a speech recognition model of about 1.6 GB. An 11.5 hour audiobook took about 6 minutes on a recent NVIDIA card. Without one it works too, but takes much longer. You can stop and carry on later.
 

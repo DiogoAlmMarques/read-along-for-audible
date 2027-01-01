@@ -11,7 +11,6 @@
 <header id="bar">
   <span id="title">Read-along</span>
   <span id="status" role="status"></span>
-  <button id="syncState" hidden></button>
   <select id="source" aria-label="Audio source">
     <option value="audible">Audible</option>
     <option value="local">Audio file</option>
@@ -96,11 +95,12 @@
       <p>This needs a small helper on your PC, set up once:</p>
       <ol><li>Open the <b>tools</b> folder next to the extension's folder.</li><li>Double-click <b>setup.bat</b> and wait until it says Done.</li><li>Come back and press Try again.</li></ol>
       <p>If it still doesn't connect, run <code>setup.bat --id <span id="syncId"></span></code></p>
+      <p id="syncWhy"></p>
     </div>
     <div id="syncRun" hidden>
       <progress id="syncBar" max="1"></progress>
       <p id="syncStep"></p>
-      <p>You can close this and keep reading. It carries on even if you close the reader.</p>
+      <p>You can close this and start listening: the book follows the part that is ready. It carries on even if you close the reader.</p>
     </div>
     <div id="syncButtons">
       <button id="syncGo">Start</button>
@@ -115,6 +115,7 @@
 <div id="away" hidden><span id="awayText"></span><button id="awayYes">Recap</button><button id="awayNo">Not now</button></div>
 
 <footer id="foot">
+  <button id="syncState" title="The book follows the audio up to the part that is loaded" hidden><progress id="loadBar" max="1"></progress><span id="loadText"></span></button>
   <button id="play" aria-label="Play or pause">Play</button>
   <select id="speed" aria-label="Playback speed" title="Playback speed"></select>
   <label id="volumeBox" title="Volume">

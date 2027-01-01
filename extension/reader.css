@@ -144,6 +144,12 @@ button:disabled { opacity: .5; cursor: default; }
 #syncBar::-webkit-progress-value { background: #b8802f; transition: width .5s; }
 #syncBar { animation: waiting 1.4s ease-in-out infinite alternate; }
 @keyframes waiting { from { opacity: .55; } to { opacity: 1; } }
+#foot #syncState { display: flex; align-items: center; gap: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#foot #syncState[hidden] { display: none; }
+body.idle #foot #syncState { opacity: 1; }
+#loadBar { width: 110px; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+#loadBar::-webkit-progress-bar { background: var(--line); }
+#loadBar::-webkit-progress-value { background: #b8802f; transition: width .5s; }
 #syncStep { font-size: 17px; font-variant-numeric: tabular-nums; }
 #syncCard code { overflow-wrap: anywhere; }
 #notice button { margin-left: 12px; }

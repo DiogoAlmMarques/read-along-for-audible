@@ -30,9 +30,22 @@ def alive(pid):
 
 def write(s):
     os.makedirs(CACHE, exist_ok=True)
-    with open(STATUS + ".host", "w", encoding="utf-8") as f:
-        json.dump(s, f)
-    os.replace(STATUS + ".host", STATUS)
+    s["at"] = time.time()
+    for path in (STATUS, os.path.join(timings_folder(), "progress.json")):      # the reader looks at the second one
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".host", "w", encoding="utf-8") as f:
+            json.dump(s, f)
+        for _ in range(50):
+            try:
+                os.replace(path + ".host", path)
+                break
+            except PermissionError:     # being read right now
+                time.sleep(0.02)
+
+
+def timings_folder():
+    with open(os.path.join(HERE, "host.json"), encoding="utf-8") as f:
+        return os.path.join(json.load(f)["extension"], "timings")
 
 
 def status():
@@ -63,8 +76,7 @@ def start(m):
         return {"stage": "error", "message": "The ebook file could not be found."}
     if not (audio.lower().endswith((".m4b", ".m4a", ".mp3")) and os.path.isfile(audio)):
         return {"stage": "error", "message": "The audiobook file could not be found."}
-    with open(os.path.join(HERE, "host.json"), encoding="utf-8") as f:
-        out = os.path.join(json.load(f)["extension"], "timings")
+    out = timings_folder()
     write({"stage": "starting", "epub": epub, "audio": audio, "started": time.time()})
     cmd = [sys.executable, "-u", os.path.join(HERE, "make_timings.py"), epub, audio, "--out", out, "--progress", STATUS]
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}

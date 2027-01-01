@@ -16,22 +16,27 @@ import numpy as np
 import align
 
 SR, PIECE, PAD = 16000, 1800.0, 15.0
-progress_file, state = None, {}
+progress_file, shared_file, state = None, None, {}
 
 
-def progress(stage, **more):
-    """Leaves a small status file for the reader to show."""
-    if not progress_file:
-        return
-    state.update(more, stage=stage, pid=os.getpid(), at=time.time())
-    for _ in range(20):
+def put(path, data, **how):
+    """Writes a file in one go, so the reader never sees half of it."""
+    for _ in range(50):
         try:
-            with open(progress_file + ".new", "w", encoding="utf-8") as f:
-                json.dump(state, f)
-            os.replace(progress_file + ".new", progress_file)
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(data, f, **how)
+            os.replace(path + ".new", path)
             return
         except PermissionError:     # being read right now
             time.sleep(0.02)
+
+
+def progress(stage, **more):
+    """Leaves a small status file for the helper, and one next to the timings for the reader."""
+    state.update(more, stage=stage, pid=os.getpid(), at=time.time())
+    for path in (progress_file, shared_file):
+        if path:
+            put(path, state)
 
 
 def load(src, start, end):
@@ -53,12 +58,17 @@ def load(src, start, end):
     return np.concatenate(out).astype(np.float32) / 32768.0, first
 
 
-def transcribe(src, total, cache, args):
+def transcribe(src, total, cache, args, ready):
+    words, shared = [], 0
     n, model, t0, heard0, told = int(np.ceil(total / PIECE)), None, time.time(), 0.0, 0.0
     for i in range(n):
         path = os.path.join(cache, f"{i:03d}.jsonl")
         if os.path.exists(path):
+            words += read_words(path)
             continue
+        if i > shared:      # what is heard so far can already be followed
+            ready(words, i * PIECE)
+            shared = i
         if model is None:
             progress("model", done=i * PIECE, total=total)
             from faster_whisper import BatchedInferencePipeline, WhisperModel
@@ -71,7 +81,7 @@ def transcribe(src, total, cache, args):
         rows = []
         for s in segs:
             rows += [[round(w.start + first, 3), round(w.end + first, 3), w.word.strip()] for w in s.words]
-            if progress_file and time.time() - told > 0.5:
+            if time.time() - told > 0.5:
                 told, done = time.time(), min(b, max(a, s.end + first))
                 rate = (done - heard0) / max(0.1, told - t0)
                 left = (total - done) / rate if done - heard0 > 300 else None
@@ -79,12 +89,14 @@ def transcribe(src, total, cache, args):
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows if a <= (r[0] + r[1]) / 2 < b)
         os.replace(path + ".tmp", path)
+        words += read_words(path)
         print(f"heard {i + 1} of {n} parts, {time.time() - t0:.0f} s", flush=True)
-    words = []
-    for i in range(n):
-        with open(os.path.join(cache, f"{i:03d}.jsonl"), encoding="utf-8") as f:
-            words += [tuple(json.loads(line)) for line in f]
     return words
+
+
+def read_words(path):
+    with open(path, encoding="utf-8") as f:
+        return [tuple(json.loads(line)) for line in f]
 
 
 def main():
@@ -99,11 +111,13 @@ def main():
     ap.add_argument("--language", default="en")
     ap.add_argument("--progress", help="status file, used by the reader's button")
     args = ap.parse_args()
-    global progress_file
-    progress_file = args.progress
+    global progress_file, shared_file
+    os.makedirs(args.out, exist_ok=True)
+    progress_file, shared_file = args.progress, os.path.join(args.out, "progress.json")
     progress("starting", epub=args.epub, audio=args.audio, started=time.time())
 
     toks, sents, docs = align.load_book(args.epub)
+    progress("starting", wordCount=len(toks))
     audio = os.path.abspath(args.audio)
     with av.open(audio) as c:
         total = c.duration / 1e6
@@ -114,25 +128,40 @@ def main():
     os.makedirs(cache, exist_ok=True)
     print(f"{len(toks)} words, {total / 3600:.1f} hours of audio, working files in cache/{key}", flush=True)
 
-    words = transcribe(audio, total, cache, args)
+    target = os.path.join(args.out, f"{len(toks)}.json")
+    whole = False           # timings of the whole book are never replaced by unfinished ones
+    if os.path.exists(target):
+        with open(target, encoding="utf-8") as f:
+            whole = not json.load(f).get("partial")
+
+    def save(out, **more):
+        put(target, dict(version=1, wordCount=len(toks), duration=round(total, 2), **more, sentences=out, chapters=chapters),
+            separators=(",", ":"))
+        index = os.path.join(args.out, "index.json")
+        books = []
+        if os.path.exists(index):
+            with open(index, encoding="utf-8") as f:
+                books = [b for b in json.load(f) if b["wordCount"] != len(toks)]
+        books.append(dict(wordCount=len(toks), epub=os.path.basename(args.epub), audio=audio.replace(os.sep, "/")))
+        put(index, books, indent=1, ensure_ascii=False)
+
+    def ready(words, upto):
+        if whole or not words:
+            return
+        try:
+            save(align.build(toks, sents, words)[0], partial=True, heardTo=upto)
+            state["ready"] = upto
+        except Exception:       # only a preview: the finished timings are made from everything
+            traceback.print_exc()
+
+    words = transcribe(audio, total, cache, args, ready)
     if not words:
         sys.exit("No speech was found in that audio file.")
     progress("matching", done=total, total=total, left=None)
     out, st = align.build(toks, sents, words)
     align.report(toks, sents, docs, out, st, total)
 
-    os.makedirs(args.out, exist_ok=True)
-    with open(os.path.join(args.out, f"{len(toks)}.json"), "w", encoding="utf-8") as f:
-        json.dump(dict(version=1, wordCount=len(toks), duration=round(total, 2), sentences=out, chapters=chapters),
-                  f, separators=(",", ":"))
-    index = os.path.join(args.out, "index.json")
-    books = []
-    if os.path.exists(index):
-        with open(index, encoding="utf-8") as f:
-            books = [b for b in json.load(f) if b["wordCount"] != len(toks)]
-    books.append(dict(wordCount=len(toks), epub=os.path.basename(args.epub), audio=audio.replace(os.sep, "/")))
-    with open(index, "w", encoding="utf-8") as f:
-        json.dump(books, f, indent=1, ensure_ascii=False)
+    save(out)
     timed = sum(s["w1"] - s["w0"] for s in out)
     progress("done", wordCount=len(toks), followed=timed / len(toks), heard=len({m for m in st["match"] if m >= 0}) / max(1, st["nB"]))
     print("\nDone. Open the book again in the reader.")

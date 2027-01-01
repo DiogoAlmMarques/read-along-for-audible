@@ -77,7 +77,7 @@ function sentenceOf(w) {
 }
 async function getJson(p) {
   try {
-    const r = await fetch(rt?.getURL ? rt.getURL(p) : p);
+    const r = await fetch(rt?.getURL ? rt.getURL(p) : p, { cache: 'no-store' });
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }
@@ -110,11 +110,12 @@ async function openBook(file, remember, path = '') {
   content.lang = book.lang;
   sents = [];
   if (timings) sents = timings.sentences;
-  else {
-    notice('You can read this book, but it does not follow the audio yet: its timings have not been made.');
+  if (!loadingThis() && (!timings || timings.partial)) {
+    notice(timings ? 'Only the first part of this book was loaded, so it follows the audio up to there.'
+      : 'You can read this book, but it does not follow the audio yet: its timings have not been made.');
     const go = document.createElement('button');
     go.id = 'noticeSync';
-    go.textContent = 'Make it follow the audio';
+    go.textContent = timings ? 'Load the rest' : 'Make it follow the audio';
     go.onclick = openSync;
     $('notice').append(go);
   }
@@ -365,6 +366,11 @@ async function tick() {
   }
   const t = bookTime();
   if (!sents.length || t === null) return;
+  if (timings?.partial && t > timings.heardTo) { // the voice is past the part that is loaded
+    $('status').textContent = loadingThis() ? 'Still loading this part' : 'This part is not loaded';
+    if (current >= 0) { current = -1; paint(); $('mark').style.display = 'none'; }
+    return;
+  }
   const s = search(sents, 't0', t);
   if (s !== current) {
     current = s;
@@ -708,25 +714,61 @@ addEventListener('pointerdown', e => { if (!e.target.closest?.('#who')) closeWho
 
 // ---------- making timings ----------
 // The work is done by tools/make_timings.py on this computer, started through the helper that setup.bat connects.
-let port = null, job = { stage: 'none' }, helper = '', audioLength = 0;
+// It leaves its progress and the part that is ready in the timings folder, so showing those needs no helper.
+let port = null, job = { stage: 'none' }, helper = '', helperWhy = '', audioLength = 0, seenAt = 0;
 const FINAL = ['none', 'done', 'error', 'cancelled'];
-const running = () => !FINAL.includes(job.stage);
+const running = (j = job) => !FINAL.includes(j.stage);
 const samePath = (a, b) => (a || '').replace(/\\/g, '/').toLowerCase() === (b || '').replace(/\\/g, '/').toLowerCase();
+const loadingThis = () => running() && !!book && (job.wordCount ? job.wordCount === book.wordCount : samePath(job.epub, book.path));
+function gotJob(s) {
+  const was = job;
+  job = s;
+  if (s.stage === 'done' && running(was)) finished(s);
+  else if (loadingThis()) {
+    if ($('noticeSync')) notice('');
+    if (s.ready && (!timings || timings.partial) && s.ready !== timings?.heardTo) useTimings();
+  }
+  drawSync();
+}
+async function pollJob() {
+  if (port && helper === 'ok' && running()) return; // the helper is already telling
+  const s = await getJson('timings/progress.json');
+  if (!s) return;
+  const quiet = Date.now() / 1000 - s.at > (s.stage === 'model' ? 1800 : 300);
+  const dead = quiet && !FINAL.includes(s.stage);
+  if (s.at === seenAt && !(dead && running())) return;
+  seenAt = s.at;
+  gotJob(dead ? { ...s, stage: 'error', message: 'It stopped before it was finished. Start it again and it carries on from there.' } : s);
+}
+setInterval(pollJob, 2000);
+// Takes in newly made timings. The page is only drawn again when they change something on it.
+async function useTimings() {
+  const b = book, t = await getJson(`timings/${b.wordCount}.json`);
+  if (!t || book !== b || t.heardTo === timings?.heardTo && t.sentences.length === sents.length) return;
+  const d = b.docs[doc], drawn = list => d ? list.map((s, i) => s.w0 < d.w1 && s.w1 > d.w0 ? `${i} ${s.w0} ${s.w1}` : '').join('') : '';
+  const same = drawn(sents) === drawn(t.sentences);
+  timings = t;
+  sents = t.sentences;
+  current = -1;
+  if (same) paint();
+  else if (doc >= 0) {
+    const at = doc, f = page / pages;
+    doc = -1;
+    await show(at, n => Math.floor(f * n + 0.001));
+  }
+  tick();
+}
 function order(o) {
   if (!port) {
-    try { port = rt.connectNative('read_along_for_audible'); } catch { helper = 'missing'; drawSync(); return; }
+    try { port = rt.connectNative('read_along_for_audible'); } catch (e) { helper = 'missing'; helperWhy = e.message; drawSync(); return; }
     port.onMessage.addListener(s => {
       helper = 'ok';
-      const was = job;
-      job = s;
-      localStorage.setItem('syncing', running() ? '1' : '');
-      if (s.stage === 'done' && was.stage !== 'done' && was.stage !== 'none') finished(s);
-      drawSync();
+      gotJob(s);
     });
     port.onDisconnect.addListener(() => {
       const why = rt.lastError?.message || '';
       port = null;
-      if (helper !== 'ok' || /not found|forbidden/i.test(why)) helper = 'missing';
+      if (helper !== 'ok' || /not found|forbidden/i.test(why)) { helper = 'missing'; helperWhy = why; }
       drawSync();
     });
   }
@@ -743,17 +785,23 @@ function jobText() {
 }
 const jobShare = () => job.stage === 'matching' ? 0.99 : job.stage === 'listening' ? 0.98 * job.done / job.total : null;
 function drawSync() {
-  const on = running(), missing = helper === 'missing', here = book && samePath(job.epub, book.path);
+  const on = running(), missing = helper === 'missing', here = book && (job.wordCount === book.wordCount || samePath(job.epub, book.path));
   $('syncState').hidden = !on;
-  if (on) $('syncState').textContent = `Making timings${jobShare() === null ? '' : ` ${Math.floor(jobShare() * 100)}%`}`;
+  if (on) {
+    const share = jobShare(), left = job.stage === 'listening' ? job.left : 0;
+    if (share === null) $('loadBar').removeAttribute('value'); else $('loadBar').value = share;
+    $('loadText').textContent = (here ? 'Loading' : 'Loading another book') + (share === null ? '' : ` ${Math.floor(share * 100)}%`) +
+      (left > 0 ? `, ${left < 60 ? 'under a minute' : clock(left)} left` : '');
+  }
   if ($('sync').hidden) return;
-  $('syncSetup').hidden = !missing;
+  $('syncSetup').hidden = !missing || on;
+  $('syncWhy').textContent = helperWhy && `The browser says: ${helperWhy}`;
   $('syncId').textContent = rt?.id || '';
   $('syncRun').hidden = !on;
   $('syncPick').hidden = on || missing || !book?.path;
-  $('syncCancel').hidden = !on;
+  $('syncCancel').hidden = !on || missing;
   $('syncGo').hidden = on || !book?.path;
-  $('syncGo').textContent = missing ? 'Try again' : here && ['error', 'cancelled'].includes(job.stage) ? 'Carry on' : sents.length ? 'Make them again' : 'Start';
+  $('syncGo').textContent = missing ? 'Try again' : here && ['error', 'cancelled'].includes(job.stage) ? 'Carry on' : timings?.partial ? 'Carry on' : sents.length ? 'Make them again' : 'Start';
   $('syncGo').disabled = !missing && !$('syncAudio').value;
   if (on) {
     const share = jobShare();
@@ -773,15 +821,8 @@ function resultText(s) {
 async function finished(s) {
   synced = await getJson('timings/index.json') || synced;
   if (!book || book.wordCount !== s.wordCount) { notice('The timings for your other book are ready.'); return; }
-  timings = await getJson(`timings/${book.wordCount}.json`);
-  sents = timings?.sentences || [];
-  current = -1;
-  const at = doc, f = page / pages;
-  doc = -1; // drawn again, now with sentences
-  await show(at, n => Math.floor(f * n + 0.001));
-  setFollowing(true);
+  await useTimings();
   autoAudio();
-  tick();
   notice(resultText(s));
   drawSync();
 }
@@ -915,7 +956,7 @@ $('pickOther').onclick = () => $('bookFile').click();
 applyOpts();
 synced = await getJson('timings/index.json') || [];
 await loadFolders();
-if (localStorage.getItem('syncing')) order({ order: 'status' });
+await pollJob();
 const lastBook = await idb('readonly', s => s.get('epub')).catch(() => null);
 if (lastBook) await openBook(lastBook, false);
 if (!book) await openLibrary();
